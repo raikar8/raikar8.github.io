@@ -4,6 +4,7 @@ import Script from "next/script";
 import { ThemeProvider } from "next-themes";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
+import { GoatCounterRoutes } from "@/components/analytics/GoatCounterRoutes";
 import { SignalCanvas } from "@/components/background/SignalCanvas";
 import { analyticsConfig, siteConfig } from "@/lib/constants";
 import "katex/dist/katex.min.css";
@@ -82,11 +83,14 @@ export default function RootLayout({
         {analyticsConfig.goatcounterCode && (
           // GoatCounter: cookieless, aggregate-only page counts (path, referrer,
           // country, browser). Switched on by setting analyticsConfig.goatcounterCode.
-          <Script
-            data-goatcounter={`https://${analyticsConfig.goatcounterCode}.goatcounter.com/count`}
-            src="https://gc.zgo.at/count.js"
-            strategy="afterInteractive"
-          />
+          <>
+            <Script
+              data-goatcounter={`https://${analyticsConfig.goatcounterCode}.goatcounter.com/count`}
+              src="https://gc.zgo.at/count.js"
+              strategy="afterInteractive"
+            />
+            <GoatCounterRoutes />
+          </>
         )}
       </body>
     </html>
