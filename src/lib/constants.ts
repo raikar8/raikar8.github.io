@@ -21,7 +21,7 @@ export const contactConfig = {
   // Web3Forms access key (https://web3forms.com): the contact form posts to
   // Web3Forms, which forwards each message to your inbox. The key is meant to be
   // public; your email address never appears in the page.
-  web3formsKey: "",
+  web3formsKey: "0cd8fa01-ab5c-4fae-847c-26e558143194",
   // Optional quick links shown under the form
   linkedin: "", // e.g. "https://www.linkedin.com/in/your-handle"
   calcom: "", // e.g. "https://cal.com/your-handle/20min"
