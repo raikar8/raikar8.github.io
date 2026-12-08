@@ -5,9 +5,9 @@ import { ExternalLink, Github as GithubIcon } from "lucide-react";
 import type { ProjectData } from "@/types/content";
 
 export const metadata: Metadata = {
-  title: "The Workshop",
+  title: "Projects",
   description:
-    "Code I've shipped — repos, experiments, and projects that taught me something.",
+    "Voice and audio systems I've built — the repos behind the write-ups.",
 };
 
 interface ProjectEntry extends ProjectData {
@@ -17,24 +17,20 @@ interface ProjectEntry extends ProjectData {
 
 const projects: ProjectEntry[] = [
   {
-    title: "Bits and Surprise — The Two Faces of Entropy",
+    title: "Cabin Voice Lab",
     description:
-      "Entropy and cross-entropy, interpreted two ways — as expected surprise (probabilistic) and as optimal codeword length (information-theoretic). Building Akinator, a Wordle solver, and an LLM 20 Questions agent on top of one shared engine: information gain plus Bayesian belief update.",
-    tags: ["Information Theory", "Bayesian Inference", "Kaggle"],
-    status: "in progress",
-    link: "/projects/two-faces-of-entropy",
-    github: "https://github.com/tanulsingh/two-faces-of-entropy",
-    image: "/images/projects/two-faces-of-entropy/cover.png",
-    imageCaption: "Same equation. Two perspectives.",
+      "A streaming voice-processing lab for a four-seat car, built on measured Volkswagen Golf impulse responses (CAVEMOVE). Echo cancellation runs first, then either per-seat zone separation or array beamforming (DSB/MVDR), then Wiener or DeepFilterNet3 enhancement — with synchronized multichannel recording and live spectrograms.",
+    tags: ["Echo Cancellation", "Beamforming", "Speech Enhancement", "Real-time DSP"],
+    status: "built",
+    github: "https://github.com/raikar8/cabin-voice-lab",
   },
   {
-    title: "Tackling the Reversal Curse in LLMs — Multi-View Training",
+    title: "QuizVaani",
     description:
-      "Trained 7B models from scratch on Wikipedia to study the Reversal Curse — the failure where LLMs learn \"A is B\" but can't infer \"B is A.\" Augmenting passages with diverse QA pairs (DeepSeek-R1) generalizes across paraphrases and to un-augmented passages. Inspired by Physics of LLMs.",
-    tags: ["LLM Research", "Pre-training", "Reversal Curse"],
-    status: "research",
-    image: "/images/projects/reversal-curse/cover.png",
-    imageCaption: "A → B works. B → A doesn't. Until you train with multiple views.",
+      "A voice quiz host that runs on a CPU-only laptop: Silero VAD and Smart Turn, faster-whisper, rules plus a small LLM for understanding, Piper speech and WebRTC echo cancellation. Every turn is logged to a local analytics store, and an eval harness gates each change against a committed baseline.",
+    tags: ["Voice Agents", "ASR", "Turn-taking", "Evals"],
+    status: "built",
+    github: "https://github.com/raikar8/QuizVaani",
   },
 ];
 
@@ -61,9 +57,9 @@ export default function ProjectsPage() {
             fontFamily: "var(--font-serif)",
           }}
         >
-          Repos and experiments worth pointing at. Some are research artifacts
-          from work, others are side projects I picked up to understand
-          something I couldn&apos;t crack just by reading.
+          Voice and audio systems I&apos;ve built end to end. Each one gets a
+          technical write-up on the blog: architecture, design decisions,
+          logging and evals.
         </p>
       </header>
 

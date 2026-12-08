@@ -3,7 +3,7 @@
 import { motion } from "motion/react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowDown } from "lucide-react";
+import { siteConfig } from "@/lib/constants";
 
 export function HeroSection() {
   return (
@@ -24,8 +24,8 @@ export function HeroSection() {
               }}
             />
             <Image
-              src="/images/profile/402A2908.JPG"
-              alt="Tanul Singh"
+              src="/images/profile/aditya.jpg"
+              alt={siteConfig.name}
               width={64}
               height={64}
               className="relative rounded-full object-cover"
@@ -38,15 +38,15 @@ export function HeroSection() {
               className="text-3xl font-bold tracking-tight sm:text-4xl md:text-5xl"
               style={{ fontFamily: "var(--font-serif)" }}
             >
-              Tanul Singh
+              {siteConfig.name}
             </h1>
             <p className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
-              ML Engineer &middot; 5+ years in NLP &amp; LLMs
+              Senior Audio Engineer &middot; Audio AI @ Cerence
             </p>
           </div>
         </motion.div>
 
-        {/* ML wordplay tagline */}
+        {/* Tagline */}
         <motion.p
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -54,7 +54,7 @@ export function HeroSection() {
           className="mb-4 font-mono text-sm md:text-base"
           style={{ color: "var(--primary)" }}
         >
-          # trained from scratch. no pre-trained weights.
+          # signal in, signal out. measure everything in between.
         </motion.p>
 
         <motion.p
@@ -64,14 +64,10 @@ export function HeroSection() {
           className="mb-12 max-w-xl leading-relaxed"
           style={{ color: "var(--text-secondary)" }}
         >
-          Initialized with a Mechanical Engineering degree, pre-trained on
-          curiosity, and fine-tuned by an unreasonable number of late nights
-          — 5+ years of gradient descent through NLP, LLMs, and generative AI.
-          Currently inference-serving at{" "}
-          <span className="font-semibold" style={{ color: "var(--text)" }}>
-            Apple
-          </span>
-          . I write about ML here so you don&apos;t have to train from scratch too.
+          I build real-time voice systems and write up how they work — echo
+          cancellation, beamforming, speech enhancement, speech recognition and
+          the agents on top — along with the logging and evals that tell me
+          whether a change actually made things better.
         </motion.p>
 
         {/* Subtle prompt to explore */}
@@ -82,6 +78,13 @@ export function HeroSection() {
           className="flex flex-wrap items-center gap-6"
         >
           <Link
+            href="/projects"
+            className="font-mono text-sm transition-colors hover:opacity-80"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            &rarr; see the projects
+          </Link>
+          <Link
             href="/blog"
             className="font-mono text-sm transition-colors hover:opacity-80"
             style={{ color: "var(--text-secondary)" }}
@@ -89,41 +92,14 @@ export function HeroSection() {
             &rarr; read the blog
           </Link>
           <Link
-            href="#training-loop"
-            className="font-mono text-sm transition-colors hover:opacity-80"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            &rarr; see my training curve
-          </Link>
-          <Link
             href="/about"
             className="font-mono text-sm transition-colors hover:opacity-80"
             style={{ color: "var(--text-secondary)" }}
           >
-            &rarr; see my full forward pass
+            &rarr; about me
           </Link>
         </motion.div>
 
-        {/* Scroll hint */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 0.4 }}
-          transition={{ duration: 0.6, delay: 1.2 }}
-          className="absolute hidden md:block"
-          style={{ bottom: "-120px", left: 0 }}
-        >
-          <a
-            href="#training-loop"
-            aria-label="Scroll to my training curve"
-            className="inline-block transition-opacity hover:opacity-80"
-          >
-            <ArrowDown
-              size={16}
-              className="animate-bounce"
-              style={{ color: "var(--text-muted)" }}
-            />
-          </a>
-        </motion.div>
       </div>
     </section>
   );

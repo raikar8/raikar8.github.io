@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { MDXRemote } from "next-mdx-remote/rsc";
-import { getAllNotes, getNoteBySlug } from "@/lib/content";
+import { getAllNotes, getNoteBySlug, staticSlugs } from "@/lib/content";
 import { mdxOptions } from "@/lib/mdx";
 import { mdxComponents } from "@/components/mdx/MdxComponents";
 import { PostHeader } from "@/components/blog/PostHeader";
@@ -14,7 +14,7 @@ interface PageProps {
 export const dynamicParams = false;
 
 export async function generateStaticParams() {
-  return getAllNotes().map((note) => ({ slug: note.slug }));
+  return staticSlugs(getAllNotes());
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {

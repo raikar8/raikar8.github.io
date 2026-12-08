@@ -3,6 +3,7 @@ import path from "path";
 import matter from "gray-matter";
 import readingTime from "reading-time";
 import type { Post, PostFrontmatter } from "@/types/content";
+import { siteConfig } from "@/lib/constants";
 
 const contentDirectory = path.join(process.cwd(), "content");
 
@@ -33,7 +34,7 @@ function getPostsFromDir(dir: string): Post[] {
       slug,
       frontmatter: {
         ...frontmatter,
-        author: frontmatter.author || "Tanul Singh",
+        author: frontmatter.author || siteConfig.author,
       },
       content,
       readingTime: stats.text,
@@ -85,4 +86,13 @@ export function getAllTags(): string[] {
   const tags = new Set<string>();
   posts.forEach((p) => p.frontmatter.tags.forEach((t) => tags.add(t)));
   return Array.from(tags).sort();
+}
+
+// `output: "export"` refuses a dynamic route whose generateStaticParams()
+// returns nothing. While a section has no posts, emit one placeholder slug;
+// the page finds no post for it and renders the 404 page.
+export function staticSlugs(posts: Post[]): { slug: string }[] {
+  return posts.length > 0
+    ? posts.map((p) => ({ slug: p.slug }))
+    : [{ slug: "_empty" }];
 }

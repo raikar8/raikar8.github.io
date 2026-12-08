@@ -9,27 +9,24 @@ import { formatDate } from "@/lib/utils";
 export const metadata: Metadata = {
   title: "Field Notes",
   description:
-    "Written notes from my attempts to satisfy my curious mind — long series, lab notes, and foundational deep dives.",
+    "Technical write-ups on voice and audio systems: architecture, design decisions, logging and evals.",
 };
 
-const SERIES = [
+const SERIES: {
+  id: string;
+  title: string;
+  blurb: string;
+  caption: string;
+  tag: string;
+  image?: string;
+}[] = [
   {
-    id: "gradient-descent-transformers",
-    title: "The Gradient Descent through Transformers",
+    id: "voice-systems",
+    title: "Voice Systems, Measured",
     blurb:
-      "A component-by-component rebuild of the modern transformer stack — tokenization, attention, positional encoding, FlashAttention, the rest of it. Aimed at anyone who wants to understand the architecture from the ground up.",
-    caption: "Each Transformer component, traced in detail from 2017 to now.",
-    tag: "The Gradient Descent through Transformers",
-    image: "/images/blog/gradient-descent-transformers/cover.png",
-  },
-  {
-    id: "loss-landscape-llm-training",
-    title: "The Loss Landscape of LLM Training",
-    blurb:
-      "How LLMs are actually trained end-to-end — pre-training, distributed systems, mixed precision, PEFT, SFT, RLHF, DPO, and the reasoning + agents work that came after.",
-    caption: "Pre-training, fine-tuning, post-training — how LLMs are actually trained.",
-    tag: "The Loss Landscape of LLM Training",
-    image: "/images/blog/loss-landscape-llm-training/cover.png",
+      "Deep dives into real-time voice systems I've built — the architecture, why each piece is there, how it is logged, and the evals that decide whether a change ships.",
+    caption: "From microphone to answer, with the numbers.",
+    tag: "Voice Systems, Measured",
   },
 ];
 
@@ -79,7 +76,8 @@ export default function BlogPage() {
           className="max-w-2xl text-sm leading-relaxed"
           style={{ color: "var(--text-secondary)", fontFamily: "var(--font-serif)" }}
         >
-          Written notes from my attempts to satisfy my curious mind.
+          Technical write-ups on voice and audio systems: architecture, design
+          decisions, logging and evals.
         </p>
       </header>
 
