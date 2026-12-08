@@ -1,9 +1,9 @@
 ---
 title: "QuizVaani: A Full-Duplex Voice Quiz Host on a CPU, and the Evals That Steer It"
 date: "2026-12-08"
-tags: ["Voice Systems, Measured", "Voice Agents", "Echo Cancellation", "Turn-taking", "Evals", "LLM Guardrails"]
-description: "A local, interruptible voice quiz host: WebRTC echo cancellation feeding two VADs, Smart Turn endpointing with speculative Whisper, a 3B LLM that never sees the answer key, and an eval harness that gates every change."
-summary: "A spoken quiz show you can talk over, running entirely on a CPU-only laptop: how the echo canceller, two voice detectors, an end-of-turn model, Whisper, rules and a small LLM are wired together, what each turn logs, and the eval harness that decided which optimisations shipped."
+tags: ["Voice Systems, Measured", "Voice Agents", "Echo Cancellation", "Turn-taking", "Spatial Audio", "Evals", "LLM Guardrails"]
+description: "A local, interruptible voice quiz host: WebRTC echo cancellation feeding two VADs, Smart Turn endpointing with speculative Whisper, a 3B LLM that never sees the answer key, a binaural studio on headphones, and an eval harness that gates every change."
+summary: "A spoken quiz show you can talk over, running entirely on a CPU-only laptop: how the echo canceller, two voice detectors, an end-of-turn model, Whisper, rules and a small LLM are wired together, the binaural TV studio it builds on headphones, what each turn logs, and the eval harness that decided which optimisations shipped."
 featured: true
 ---
 
@@ -11,7 +11,7 @@ featured: true
 
 ---
 
-**QuizVaani** is a spoken quiz show. A host reads a question and four options. You answer out loud, and you can cut in while it is still reading. You can ask for a fifty-fifty or a hint, change your mind, and lock in. The host reacts and moves on. There are 1,000 questions across history, geography, entertainment and sports, with difficulty that adapts per player and theme.
+**QuizVaani** is a spoken quiz show. A host reads a question and four options. You answer out loud, and you can cut in while it is still reading. You can ask for a fifty-fifty or a hint, change your mind, and lock in. The host reacts and moves on. On headphones, the whole show is placed around you in a binaural TV studio: the host across the desk, the music on the stage, and the stings circling your head. There are 1,000 questions across history, geography, entertainment and sports, with difficulty that adapts per player and theme.
 
 The constraint that shapes everything: **it runs entirely on one CPU-only Windows laptop** (Ryzen AI 5 330, 4 cores, 15 GB RAM, no usable GPU), on the laptop's own speakers and microphone, with nothing sent off the machine.
 
@@ -95,7 +95,7 @@ ap.set_stream_delay(int((out.latency + in_.latency) * 1000))   # a starting hint
 
 The output callback averages each group of three 48 kHz samples down to 160 samples at 16 kHz and feeds that to `process_reverse_stream()`. The input callback runs `process_stream()` on each mic block and queues **both** the raw and the cleaned block.
 
-The canceller tracks the delay itself, so there is no calibration phase. AGC stays off for a reason that comes up in section 8: a changing gain breaks the linear echo model the canceller relies on.
+The canceller tracks the delay itself, so there is no calibration phase. AGC stays off for a reason that comes up in section 9: a changing gain breaks the linear echo model the canceller relies on.
 
 Measured live on the laptop:
 
@@ -157,7 +157,7 @@ Three more details came out of real-room failures:
 
 The pre-roll has a cost, and the render above shows it. The captured span reaches back into the host's speech, so Whisper heard **"Option B. I think it's Popal."** from the raw capture, and "I think it's Popal." from the cleaned one. The game's rules read the first as *answer B*: the host's own words became the player's answer.
 
-The safety net is the lock-in step. A hedged "I think it's..." makes the host ask "shall I lock it?" before anything is scored. The eval harness measures this failure directly (section 8). On the real laptop it is much milder: 6 to 8 of 8 cut-ins were understood across the echo-room runs.
+The safety net is the lock-in step. A hedged "I think it's..." makes the host ask "shall I lock it?" before anything is scored. The eval harness measures this failure directly (section 9). On the real laptop it is much milder: 6 to 8 of 8 cut-ins were understood across the echo-room runs.
 
 ## 3. Knowing when the player is done
 
@@ -208,7 +208,7 @@ Now an `answer` reading is accepted only if the words name something beyond fill
 
 The smart version roughly halves the wait for complete answers and doubles the longest tolerated thinking pause (0.85 s → 1.6 s). It is not deterministic, though.
 
-Whether a pause ends the turn can depend on whether the speculative transcript finishes before the pause limit. Three quick eval runs of **unchanged code** gave 0, 1 and 2 cut-offs out of 6. That finding shaped the harness: turn-taking metrics are reported but never gate a run (section 8).
+Whether a pause ends the turn can depend on whether the speculative transcript finishes before the pause limit. Three quick eval runs of **unchanged code** gave 0, 1 and 2 cut-offs out of 6. That finding shaped the harness: turn-taking metrics are reported but never gate a run (section 9).
 
 ## 4. Recognition: Whisper, biased toward the four options
 
@@ -310,7 +310,104 @@ Two engines sit behind one interface: **Kokoro** v1.0 (natural, the default host
 
 The eval puts first audio at 0.16 s p50 and 0.34 s p95: synthesis is not the bottleneck. Text normalisation is the weak spot, at 83% of number and symbol lines read as a listener expects. The misses: "Mt. Everest", "Louis XIV" (read as "Louis Roman 14"), and "1947" heard back as "1940s".
 
-## 7. Logging: three layers, each with a job
+## 7. The studio: spatial audio on headphones
+
+Speakers can't put a sound anywhere but at the speakers. Headphones can: the game controls exactly what each ear hears. With headphones on, QuizVaani seats the player in the hot seat of a large TV studio. Each sound has a place, and some of them move:
+
+| Sound | Where | Why |
+|---|---|---|
+| Host | straight ahead, 1.5 m | across the desk |
+| Game music | ahead and a little up, 6 m, 90° wide, extra room | the studio's big speakers: the whole hall plays it |
+| Sting, before each question | **circles your head once**, 2 m | the question comes round to you |
+| Lock-in heartbeat | **left → right → left**, 1.8 m, close and dry | tension that passes through you |
+| Correct | **sweeps left → right**, 2.5 m, a little up | it lifts and opens out |
+| Wrong | **sweeps right → left**, 2.5 m | it falls away, the other way |
+| Lifeline | 60° left, 2 m | comes in from the side |
+| "Heard you" click | ahead and a little down, 0.7 m, nearly dry | small and close |
+
+The game screen's light follows the moving sounds.
+
+Put on headphones and play the game's own tour. It has ticks at −90°, −45°, 0°, +45° and +90°, then the host across the desk, then the sting, correct, wrong and lock-in sounds in their places. Switch heads while it plays and the playhead stays put:
+
+<AudioCompare
+  title="The studio tour (headphones)"
+  stages={[
+    { label: "Mono", src: "/audio/quizvaani/tour-mono.ogg", note: "As the game sounded before: the same signal in both ears." },
+    { label: "Model head", src: "/audio/quizvaani/tour-model.ogg", note: "Sphere head (Woodworth ITD, Brown & Duda head shadow) plus an outer-ear echo model, in the traced studio." },
+    { label: "KEMAR head", src: "/audio/quizvaani/tour-kemar.ogg", note: "The measured MIT KEMAR dummy head in the same studio: clearer front/back and height cues." },
+  ]}
+  caption="Rendered by the game's own renderer with its default studio. All three clips share one gain. 29.5 s, 48 kHz stereo. Ticks 0-5.7 s, host 5.7 s, sting 10.8 s, correct 16.5 s, wrong 20.7 s, lock-in 24.7 s."
+/>
+
+### Three cues, two heads
+
+The brain locates a sound from three cues: which ear hears it first (by up to 0.7 ms), which ear hears it louder (the head shades the far ear, mostly at high frequencies), and how the folds of the outer ear colour it, which carries front, back and height. QuizVaani offers two heads for these.
+
+**The model head** is built from formulas:
+- **Time difference:** Woodworth's sphere formula, $\Delta t = \frac{r}{c}(\theta + \sin\theta)$ with $r = 8.75$ cm, which gives 0.66 ms at 90°. It is applied as an exact fractional delay.
+- **Level difference:** Brown & Duda's head shadow, a high shelf per ear, from +6 dB at the near ear to −20 dB at the far one.
+- **Outer ear:** Brown & Duda's five pinna echoes, whose timing depends on direction. The colouring is taken relative to the average over all directions, because headphones are tuned to sound neutral for sound from all around. On the host it stays within 2 dB.
+
+**The measured head** uses the MIT KEMAR dummy-head responses (Gardner & Martin, 1994): 368 directions from 40° below to straight overhead, 128 taps at 44.1 kHz, 226 KB. `quiz/audio/hrtf.py` prepares them in five steps:
+1. resample to 48 kHz through the spectrum, so the highs aren't dulled;
+2. take each response's arrival time out, keeping the time difference between the ears separately;
+3. blend the four nearest measured directions;
+4. equalise to the diffuse-field average;
+5. level it so a sound straight ahead is as loud as before.
+
+Below 300 Hz the response is flat: 128 taps can't be trusted there, and at those frequencies the head only delays.
+
+The spatial eval measures what the measured head buys:
+
+| | Model | KEMAR |
+|---|---|---|
+| Time difference at the side | 0.67 ms | 0.73 ms (a real head) |
+| Front vs behind, above 5 kHz | 3.8 dB | **7.4 dB** |
+| 60° up vs ahead, above 5 kHz | 5.1 dB | **8.2 dB** |
+| Distortion on a moving tone | −60 dB | −55 dB |
+| Placing a 3 s host sentence | ~26 ms | ~30 ms |
+
+A generic head is still not the player's head, model or measured, so the game offers both. At start-up it asks *"Headphones detected. Play in a studio?"*, and a **🎧 Off | Model | KEMAR** selector switches mid-game, even mid-sentence. Off and back on with the same head is instant, because every sound is kept both ways. Another head re-places every sound on a background thread (about a second) while the game plays on, and the music crossfades over 0.3 s.
+
+### A studio built from image sources
+
+A dry head model sounds like it's inside your skull. Reflections from other directions, and a room that rings, are what put a sound *outside* the head and tell you how big the space is.
+
+The studio is a box 24 × 30 × 9 m with the player seated in the middle, ears at 1.2 m, facing the stage. Every path off the walls, floor and ceiling with up to two bounces is traced with Allen & Berkley's image-source method. Each path arrives from its own direction, **through the same head**, losing highs at each surface and in the air. For the host that is 22 reflections:
+
+<Echogram />
+
+The long gaps are the point. The floor comes 3.9 ms after the direct sound at −11.5 dB. Then nothing until the ceiling at 41 ms and the side walls at 66 ms. A small room would fill that gap within a few milliseconds; its absence is what reads as "big hall".
+
+After the traced part, a diffuse tail takes over. It builds up slowly, as a big room does, and rings for `room_seconds` (1.3 s). Its highs (above 2.5 kHz) die away about twice as fast as its lows. The two ears get tails that are alike at low frequencies and independent at high ones, following the diffuse-field coherence between two points 0.22 m apart (the path round the head); without that, a tail sounds phasey on headphones. The direct sound falls as 1/distance but the tail doesn't, so near sounds are clear and far ones roomy.
+
+### Moving sounds without a buzz
+
+Moving sources are where spatial renderers usually crack:
+
+- **The direct sound** is rendered in 10.7 ms frames with a new direction every 2.7 ms. Each frame goes through a short 512-tap filter for the head at that instant, with no wrap-round.
+- **How finely the direction moves sets how clean it is**, not the filter's resolution. Half-degree steps gave −51 dB of distortion on a moving pure tone, eighth-degree steps −58 dB, and blending the two nearest whole degrees −60 dB. Blending needs 360 filters for a circle, not 2,880. `tests/test_spatial.py` holds it under −53 dB.
+- **The room moves with the sound.** At first, the reflections stayed where a sweep started. As the sweep faded, they outweighed it, and the correct-answer sweep to the right *ended on the left*: the left ear led by 0.9 ms at the end. Now the reflections follow in overlapping stretches of about a third of a second, and the sweep ends on the right (0.7 ms the right way).
+
+### The spatial lab
+
+`python -m quiz.spatiallab` opens a map of the studio seen from above. Pick a sound, press Play, and drag it around your head. Sliders set direction, distance, height, width and room, and the movement can be still, a sweep, left ⇄ right or a circle. A Spatial/Mono switch lets you hear what the placement adds. "Use in the game" writes the place into `config.toml`, and "Play a question" plays a whole question with every place you've set.
+
+The lab plays in real time in the browser (Web Audio), with the filters computed by the game's own code on the lab's server:
+- **The direct sound** runs through four convolvers that take turns. Each fades in and out over 60 ms with the filter for that moment's direction. The fades are sin² curves, so neighbours always sum to exactly 1, and turns are scheduled on the audio clock.
+- **Reflections** are crossfaded over about 0.2 s when the sound is dragged; **the tail** is the same for every position.
+
+The first version swapped one long filter about 25 times a second. Each swap restarted it, which left a faint buzz on moving sounds: −31 to −36 dB of distortion on a pure tone. The convolver rotation brought it below −65 dB, measured in the browser on a simulated clock.
+
+### What headphones change elsewhere in the pipeline
+
+- **Detection.** The game reads the Windows endpoint type once at start-up and turns spatial audio on only for **headphones**. A Bluetooth headset appears twice: "Headphones" is stereo A2DP (spatial on), while "Headset … Hands-Free" is mono, narrowband call mode (spatial stays off, and the game says why).
+- **Microphone traps.** Opening a Bluetooth headset's mic switches the headset to call mode for every app, so the game keeps the laptop's microphone. Wired headphones in a combo jack can make Windows default to the jack's mic, where the game hears almost nothing, so `input_device` is pinned to the laptop's array and the game warns if it isn't.
+- **Echo.** The echo canceller gets the mono mix of the two channels as its reference. Headphones leak very little into the mic, so barge-in works better than on speakers.
+- **Cost.** The spatial eval caught two problems in the first version: 44 MB of filter caches (every direction a moving sound passed through was kept), and 6 s of start-up placement (filters designed 8 times finer than needed). After the fixes, placing every sound takes about 2 s at start-up, the process grows by about 42 MB, and a host sentence is placed in 20–30 ms on the speaker thread, ahead of playback, so first audio isn't delayed.
+- **Logging.** Every head change is a `spatial` event in the session log and a counter in the analytics (`spatial_off`, `spatial_model`, `spatial_kemar`). Playtests can be labelled `--label spatial` or `--label mono`, so end-of-game ratings compare with and without it.
+
+## 8. Logging: three layers, each with a job
 
 ### Session event streams
 
@@ -381,7 +478,7 @@ While playtesting, pressing **F** flags the last turn with a reason ("misheard m
 
 Then the loop closes. `python -m quiz.analytics --to-evals` turns flagged moments into eval cases (reported apart, never gating, since they are known failures), and a fix shows up as "better". The habit written into the docs: after every ten real games, turn the top two or three edge cases into test cases.
 
-## 8. Evals: measure first, then optimise
+## 9. Evals: measure first, then optimise
 
 The project has an architecture decision record whose whole content is a process decision. **ADR-0001: measure first, then optimise.** Three options were weighed:
 
@@ -404,7 +501,7 @@ B won. Each optimisation in the ADR's ranked list ships only if its eval doesn't
 | aec | `erle_db`, `self_barge_per_min`, `barge_caught`, `barge_task_acc` | Echo removed; the host interrupting itself (must be 0); cut-ins caught; and understood from the captured audio |
 | vad | `caught`, `fooled`, `stray_per_min` | The VAD lab's scorer on recorded and synthetic sessions |
 | turns | `cut_off_rate`, `understood_p50_ms` | The real conversation loop in a simulated room, on answers with thinking pauses |
-| spatial | `lateral_acc`, `front_back_db` | HRTF rendering of the host and effects on headphones |
+| spatial | `lateral_acc`, `front_back_db`, `elevation_db`, `distortion_db` | Per head: 13 directions placed on the right side, front/back and height cues above 5 kHz, a moving tone's distortion, placement time and memory |
 
 **Task metrics, not proxy metrics.** "the Hooghly" for "Hooghly" costs word error rate and nothing else; the wrong option letter is a real failure. So `task_acc` is "the number that matters", and `false_answer_rate` gates at one point, because a false answer costs the player while "unclear" only costs a repeat.
 
@@ -499,7 +596,7 @@ The same harness quantifies the barge-in pre-roll problem from section 2. Over s
 
 **The simulated room** is what made the audio logic testable without a sound card. It calls the engine's own audio callbacks in 10 ms blocks, as a driver would. Its defaults are calibrated from the laptop (17% coupling, 190 ms, noise 0.004), because the first barge-in design passed an uncalibrated simulation and failed in the room. *Simulation finds logic bugs; only the room validates acoustics.*
 
-## 9. Why not one speech-to-speech model?
+## 10. Why not one speech-to-speech model?
 
 Open full-duplex speech models (Moshi and the models built on it) give turn-taking for free and answer in a fraction of the time. For this game, they lose on almost everything else:
 
@@ -514,19 +611,20 @@ Open full-duplex speech models (Moshi and the models built on it) give turn-taki
 
 The honest loss is latency and naturalness: about 3 s per turn against a few hundred milliseconds. The recommendation is to borrow end-to-end *ideas* that work on a CPU. Three are already done here: semantic end-of-turn detection, speculative recognition and understanding, and a streamed reply. If a GPU appears, the experiment worth running is a hybrid: a full-duplex model as the host's mouth and ears for timing, with this engine and its guardrails still deciding what is true.
 
-## 10. What I'd build next
+## 11. What I'd build next
 
 1. **Cancel stale LLM requests.** When a player pauses and then goes on, the discarded speculative call can still occupy Ollama and delay the real one by up to ~1.5 s.
 2. **Duck instead of stop** (ADR optimisation 4). Drop the host about 20% on a possible interruption and verify words before stopping, so most false barge-ins become a brief dip.
 3. **Start the barge-in capture nearer the first word**, so the host's own voice stops leaking into the pre-roll.
 4. **ASR built for short clips.** Whisper always encodes a 30 s window. Moonshine, `small.en` and distil-whisper go on the full eval against `base.en`, and a 1–1.5B LLM goes on the NLU eval.
 5. **Backchannels.** A scripted "take your time" during long pauses.
-6. **A human review of the question bank.** It is checked for structure and leaks, not for truth.
+6. **A localisation test and more heads.** Two minutes of ticks from random directions, answered left/right/front/back, to measure front/back confusion per head. Then more measured heads (SADIE II, ARI) so a player can pick the one closest to their own ears.
+7. **A human review of the question bank.** It is checked for structure and leaks, not for truth.
 
 The thread running through both posts is the same: put the numbers where the decisions are. In Cabin Voice Lab, that was ERLE reported only when it means something. Here, it is a baseline file whose diff shows what every change did.
 
 ---
 
-*Source: [github.com/raikar8/QuizVaani](https://github.com/raikar8/QuizVaani). The barge-in clips and VAD trace were rendered with the game's own canceller, VAD and barge-in rule by a script kept in this site's repository. The other charts are drawn from the project's committed baseline and implementation notes.*
+*Source: [github.com/raikar8/QuizVaani](https://github.com/raikar8/QuizVaani). The barge-in clips, the VAD trace, the studio tour and the echogram were rendered with the game's own code (canceller, VAD, barge-in rule, spatial renderer) by scripts kept in this site's repository. The other charts are drawn from the project's committed baseline and implementation notes.*
 
-*Credits: **Silero VAD** (MIT). **Smart Turn v3.2** by pipecat-ai (BSD-2). **faster-whisper** and OpenAI **Whisper** (MIT). **Llama 3.2** (Llama 3.2 Community License) via **Ollama**. **WebRTC** audio processing (BSD-3) via `aec-audio-processing`. **Kokoro v1.0** (Apache-2.0), the voices in the clips. **Piper** with **L2-ARCTIC** voices, used in the evals.*
+*Credits: **Silero VAD** (MIT). **Smart Turn v3.2** by pipecat-ai (BSD-2). **faster-whisper** and OpenAI **Whisper** (MIT). **Llama 3.2** (Llama 3.2 Community License) via **Ollama**. **WebRTC** audio processing (BSD-3) via `aec-audio-processing`. **Kokoro v1.0** (Apache-2.0), the voices in the clips. **KEMAR** head responses: Bill Gardner and Keith Martin, *HRTF Measurements of a KEMAR Dummy-Head Microphone*, MIT Media Lab Perceptual Computing Technical Report #280, 1994. **Piper** with **L2-ARCTIC** voices, used in the evals.*

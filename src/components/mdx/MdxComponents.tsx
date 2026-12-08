@@ -3,6 +3,7 @@ import { Callout } from "./Callout";
 import { VideoPlayer } from "./VideoPlayer";
 import { AudioCompare } from "./AudioCompare";
 import { ErleChart } from "./ErleChart";
+import { Echogram } from "./Echogram";
 import { EvalBars } from "./EvalBars";
 import { TurnLatency } from "./TurnLatency";
 import { VadTrace } from "./VadTrace";
@@ -13,6 +14,7 @@ export const mdxComponents: MDXComponents = {
   VideoPlayer,
   AudioCompare,
   ErleChart,
+  Echogram,
   EvalBars,
   TurnLatency,
   VadTrace,
