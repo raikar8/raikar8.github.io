@@ -30,7 +30,7 @@ export const contactConfig = {
 export const analyticsConfig = {
   // GoatCounter site code (https://www.goatcounter.com): "raikar8" counts visits
   // at raikar8.goatcounter.com. Cookieless; no personal data is stored.
-  goatcounterCode: "",
+  goatcounterCode: "raikar8",
 };
 
 export const socialLinks = [
