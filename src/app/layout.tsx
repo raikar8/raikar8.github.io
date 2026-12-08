@@ -3,7 +3,7 @@ import { Inter, JetBrains_Mono, Source_Serif_4 } from "next/font/google";
 import { ThemeProvider } from "next-themes";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
-import { ConstellationCanvas } from "@/components/background/ConstellationCanvas";
+import { SignalCanvas } from "@/components/background/SignalCanvas";
 import { siteConfig } from "@/lib/constants";
 import "katex/dist/katex.min.css";
 import "./globals.css";
@@ -65,8 +65,8 @@ export default function RootLayout({
       className={`${inter.variable} ${sourceSerif.variable} ${jetbrainsMono.variable}`}
     >
       <body className="min-h-screen font-serif antialiased">
-        <ThemeProvider attribute="class" defaultTheme="light" enableSystem>
-          <ConstellationCanvas />
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false}>
+          <SignalCanvas />
           <div className="glass-overlay" />
           <div className="relative z-10 flex min-h-screen flex-col">
             <Navbar />

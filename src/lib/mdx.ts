@@ -16,7 +16,7 @@ export const mdxOptions: MDXRemoteProps["options"] = {
       [
         rehypePrettyCode,
         {
-          theme: "one-dark-pro",
+          theme: "tokyo-night",
           keepBackground: true,
         },
       ],

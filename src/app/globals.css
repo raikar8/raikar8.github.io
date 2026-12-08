@@ -12,71 +12,68 @@
 :root {
   color-scheme: dark;
 
-  --bg: #15110D;
-  --bg-surface: #211B16;
-  --bg-elevated: #312A24;
-  --primary: #E8976C;
-  --primary-hover: #F0B08A;
-  --accent: #D4A843;
-  --sage: #8BAF7A;
-  --text: #F2EDE8;
-  --text-secondary: #B0A99E;
-  --text-muted: #7A7268;
-  --border: #3A332C;
-  --border-hover: #4D453D;
-  --code-bg: #1F1A15;
-  --tag-bg: rgba(232, 151, 108, 0.12);
-  --tag-text: #E8976C;
-  --gradient-from: #E8976C;
-  --gradient-via: #D4A843;
-  --gradient-to: #8BAF7A;
-  --node-glow: rgba(232, 151, 108, 0.15);
+  /* "Sound" palette: near-black ink, oscilloscope-teal signal, amber peaks,
+     and a teal → violet → magenta gradient borrowed from spectrogram maps. */
+  --bg: #0B0D12;
+  --bg-surface: #12161E;
+  --bg-elevated: #1A2030;
+  --primary: #4FD1C5;
+  --primary-hover: #7EE3D9;
+  --accent: #F2A65A;
+  --sage: #8B7CF6;
+  --text: #E6EAF2;
+  --text-secondary: #A3ACBD;
+  --text-muted: #7A8499;
+  --border: #232A38;
+  --border-hover: #33405A;
+  --code-bg: #0F131A;
+  --tag-bg: rgba(79, 209, 197, 0.10);
+  --tag-text: #4FD1C5;
+  --gradient-from: #4FD1C5;
+  --gradient-via: #8B7CF6;
+  --gradient-to: #E05FA8;
+  --node-glow: rgba(79, 209, 197, 0.15);
+  --glass: rgba(11, 13, 18, 0.82);
+  --overlay: rgba(11, 13, 18, 0.35);
 }
 
 .light {
   color-scheme: light;
 
-  --bg: #FAF6F0;
-  --bg-surface: #F3EEE3;
-  --bg-elevated: #E8E1D0;
-  --primary: #D26836;
-  --primary-hover: #B85A2C;
-  --accent: #C19925;
-  --sage: #6B8F5A;
-  --text: #1C1A17;
-  --text-secondary: #5C564E;
-  --text-muted: #9A9389;
-  --border: #DED5C2;
-  --border-hover: #CCBFAA;
-  --code-bg: #F3EEE3;
-  --tag-bg: rgba(210, 104, 54, 0.10);
-  --tag-text: #D26836;
-  --gradient-from: #D26836;
-  --gradient-via: #C19925;
-  --gradient-to: #6B8F5A;
-  --node-glow: rgba(210, 104, 54, 0.08);
+  --bg: #F5F7FA;
+  --bg-surface: #ECEFF4;
+  --bg-elevated: #E1E6EE;
+  --primary: #0F8F86;
+  --primary-hover: #0B746D;
+  --accent: #C2661A;
+  --sage: #6D5BD0;
+  --text: #141820;
+  --text-secondary: #4A5366;
+  --text-muted: #667085;
+  --border: #D5DBE5;
+  --border-hover: #C2CAD8;
+  --code-bg: #ECEFF4;
+  --tag-bg: rgba(15, 143, 134, 0.10);
+  --tag-text: #0F8F86;
+  --gradient-from: #0F8F86;
+  --gradient-via: #6D5BD0;
+  --gradient-to: #C2367F;
+  --node-glow: rgba(15, 143, 134, 0.08);
+  --glass: rgba(245, 247, 250, 0.85);
+  --overlay: rgba(245, 247, 250, 0.25);
 }
 
 html {
   scroll-behavior: smooth;
 }
 
-/* Constellation canvas — hidden in light mode (flat cream bg is enough),
-   visible in dark mode where the warm glow gives the bg character. */
-.light .constellation-canvas {
-  display: none;
-}
-.light .glass-overlay {
-  display: none;
-}
-
-/* Dark glass overlay between canvas animation and content */
+/* Glass overlay between the background signal canvas and the content */
 .glass-overlay {
   position: fixed;
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background: rgba(21, 17, 13, 0.35);
+  background: var(--overlay);
   backdrop-filter: blur(0.8px);
   -webkit-backdrop-filter: blur(0.8px);
 }
@@ -103,12 +100,9 @@ body {
 
 /* Glass nav */
 .glass-nav {
-  background-color: rgba(21, 17, 13, 0.85);
+  background-color: var(--glass);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-}
-.light .glass-nav {
-  background-color: rgba(250, 247, 244, 0.85);
 }
 
 /* Notebook cell card style */
@@ -159,7 +153,7 @@ code:not(pre code) {
   color: var(--primary);
   text-decoration: underline;
   text-underline-offset: 2px;
-  text-decoration-color: rgba(232, 151, 108, 0.3);
+  text-decoration-color: color-mix(in srgb, var(--primary) 35%, transparent);
 }
 .prose :where(a):not(:where([class~="not-prose"],[class~="not-prose"] *)):hover {
   text-decoration-color: var(--primary);

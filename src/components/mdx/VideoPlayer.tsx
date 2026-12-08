@@ -13,7 +13,7 @@ export function VideoPlayer({ src, caption }: VideoPlayerProps) {
         controls
         playsInline
         className="w-full rounded-lg"
-        style={{ border: "1px solid var(--border)", backgroundColor: "#0F0D0B" }}
+        style={{ border: "1px solid var(--border)", backgroundColor: "#0B0D12" }}
       />
       {caption && (
         <figcaption
