@@ -1,0 +1,313 @@
+---
+title: "Cabin Voice Lab: Echo Cancellation, Zone Separation and Enhancement in a Measured Car"
+date: "2026-12-08"
+tags: ["Voice Systems, Measured", "Echo Cancellation", "Beamforming", "Speech Enhancement", "Real-time DSP"]
+description: "A four-seat car-cabin voice front end built on measured Volkswagen Golf impulse responses: the architecture, why each stage sits where it does, what gets logged, and how it is evaluated."
+summary: "A streaming automotive voice front end on measured Golf acoustics — AEC first, then zone separation or beamforming, then Wiener or DeepFilterNet3 — with stage-by-stage audio, an ERLE curve that explains why tonal music flatters an echo canceller, and the logging and tests that keep the numbers honest."
+featured: true
+---
+
+*Part 1 of **Voice Systems, Measured** — write-ups of voice systems I've built, with the architecture, the reasons behind it, the logging and the evals.*
+
+---
+
+In a car, every microphone hears everything. The driver's voice reaches the rear microphones; the rear passenger's voice reaches the driver's; the music from the speakers reaches all of them, and so do the road and the fan. A voice front end has to turn that into **one clean signal per seat** — fast enough to run every 10 ms.
+
+**Cabin Voice Lab** is a laboratory for exactly that problem. It simulates four occupants in a 2011 Volkswagen Golf using *measured* impulse responses from the CAVEMOVE database, plays music through the car's measured audio path, adds recorded driving and ventilation noise, and runs a real streaming chain over the result:
+
+- **acoustic echo cancellation (AEC)** against the music,
+- **passenger interference cancellation (PIC)** or **beamforming** to separate seats,
+- **speech enhancement** (Wiener or DeepFilterNet3),
+
+with live spectrograms, sample-synchronous multichannel recording, and a test suite that checks the signal processing, not just the plumbing.
+
+<Callout type="info">
+**Scope.** This is an inspectable research prototype, not a production automotive stack. Every number below comes from the repo's own validation runs or from renders made with its pipeline, and each comes with the conditions it was measured under.
+</Callout>
+
+## 1. Architecture at a glance
+
+The chain has three routing modes. Pick one to see how channels fan in and out:
+
+<SignalFlow />
+
+A few rules shape everything else:
+
+- **One clock.** 16 kHz, 160-sample blocks — 10 ms of audio per step. Every stage is a stateful streaming object with a `process(block)` method; nothing re-processes whole files.
+- **AEC always runs first**, one adaptive filter per active microphone.
+- **Ground truth never enters the pipeline.** The simulator knows the clean speech, the echo and the noise for every mic. `Pipeline.process()` receives only what a real system would get — the microphone mixtures and the playback reference — and the stems are used only for evaluation.
+
+```python
+def process(self, mic, reference):
+    cancelled = self.aec.process(reference, mic)          # always runs, even in bypass
+    clean = cancelled if c.aec else mic.copy()
+    zones = self.spatial.process(clean) if self.spatial else clean
+    pre = zones if c.pic else self.mixer.process(zones)   # PIC on: 4 zones; off: mono mix
+    enhanced = self.enhancer.process(pre) if self.enhancer else pre
+    output = enhanced if c.ns_enabled else pre
+```
+
+That excerpt is the whole pipeline. Note the first line: AEC and noise suppression keep running when you bypass them, so their filters and model state stay warm. Bypass is an audible A/B switch, not a CPU saving.
+
+## 2. A cabin built from measurements
+
+The simulator is what makes the results mean something. Each seat's dry speech (four LibriSpeech speakers) is convolved with that seat's **measured** impulse response to every microphone; music goes through the **measured** car-audio response; the noise is **recorded** multichannel road and HVAC audio, so its inter-mic level and timing relationships are real.
+
+Convolution is FFT overlap-save, one `FIRBank` per source, with the filter history carried across blocks. A test compares the streamed output with a whole-signal convolution, so a boundary bug would show up as a numeric mismatch rather than a faint click someone might miss.
+
+Two places where the simulation is deliberately *not* realistic, and says so:
+
+- **The nonlinear echo is synthetic.** To stress the AEC, playback can be driven through a soft clipper before the car-audio IR: $v = \tanh(5\,d\,u)/(5\,d)$. It is a controlled challenge, not a measurement of the Golf's amplifier at full volume.
+- **Gains are relative dB**, not calibrated SPL. The sliders change balance, not physical loudness.
+
+## 3. Echo cancellation first — and what it is given
+
+### Why before the spatial stage
+
+If the AEC ran after beamforming or PIC, every change in the spatial weights would change the echo path the adaptive filter is trying to track. Running it on the raw microphones means each filter models one fixed physical path: loudspeakers → cabin → that microphone.
+
+### Which reference it gets
+
+This is the most important decision in the design. The canceller's reference is the **clean playback signal after the application's volume gain, but before the loudspeaker distortion**. That is what a real head unit can tap. The AEC never sees the echo stem, the measured echo IR, or the distortion function — it has to learn the path, and it cannot model what the nonlinearity adds.
+
+### The algorithm
+
+`PartitionedAEC` is a partitioned-block frequency-domain NLMS filter (the MDF family). The echo path estimate is split into $P$ partitions of 160 taps (200 ms total by default). For partition $p$, frequency bin $k$ and microphone $c$, with $X_{p}$ the reference spectrum delayed by $p$ blocks:
+
+$$
+\hat{Y}_c(k) = \sum_{p=0}^{P-1} X_{p}(k)\, W_{p,c}(k), \qquad e_c = y_c - \hat{y}_c
+$$
+
+$$
+W_{p,c}(k) \leftarrow W_{p,c}(k) + \mu\, \frac{X_{p}^{*}(k)\, E_c(k)}{\sum_{p'} |X_{p'}(k)|^{2} + \delta}
+$$
+
+followed by a projection that zeroes the non-causal half of each partition's impulse response, so every partition stays a 160-tap filter.
+
+Two details do most of the work:
+
+**The regularisation floor is relative.** The textbook $\delta$ is a tiny constant. With music, many bins carry almost no energy, and dividing by near-zero power amplifies leakage in exactly those bins until the filter diverges. The fix is a floor at **2% of the peak bin power**:
+
+```python
+power = np.sum(abs(self.X)**2, axis=0)
+power += max(1e-7, .02*float(np.max(power)))
+```
+
+A narrowband-music regression test exists specifically to keep this in.
+
+**Adaptation is gated by coherence.** A smoothed reference–microphone coherence estimate freezes adaptation when near-end activity makes the mic incoherent with the reference (double talk), after a 1.5 s acquisition period. It is a heuristic, and the README says so: it is not a validated automotive double-talk detector.
+
+### What the numbers look like
+
+The repo's benchmark measures **echo return loss enhancement** (ERLE: echo power in ÷ residual power out) with music only, no talkers or noise, 0 dB playback, over the last 5 s of a 15 s run, pooled across the four microphones. The result is **14.2 dB for linear echo and 5.4 dB with the synthetic distortion**. Plotting the same run every 100 ms shows what that single number hides:
+
+<ErleChart />
+
+The linear curve is a sawtooth, and the echo level never drops — it sits around −24 dBFS the whole time. The instrumental is a sequence of sustained chords. During a chord, only a handful of frequency bins are excited, the filter fits the echo path at those frequencies almost perfectly, and ERLE climbs past 50 dB and towards 100. When the chord changes, new bins light up where the filter has learned nothing, and ERLE collapses to somewhere between 4 and 15 dB before climbing again.
+
+That is the textbook weakness of NLMS under narrowband excitation, made visible: **a tonal test signal flatters an echo canceller.** A peak ERLE read off a sustained note says little about broadband music or speech, which is why the benchmark pools energy over 5 s and why the README calls this instrumental "not a comprehensive AEC benchmark".
+
+The nonlinear curve tells the other half of the story. It sits flat near 5 dB however long the filter adapts. The distortion creates harmonics the linear filter cannot represent, so the residual is dominated by what no amount of linear adaptation can remove. A real system adds a residual echo suppressor after the AEC; this one doesn't yet, and the enhancement stage is not a substitute.
+
+Listen to the first second of the canceller's output — the echo is audible while the filter acquires the path, then drops away:
+
+<AudioCompare
+  title="Echo only: music through the cabin"
+  stages={[
+    { label: "Mic in", src: "/audio/cabin-voice-lab/echo-mic.ogg", note: "Driver microphone: the music after the measured car-audio path. No talkers, no noise." },
+    { label: "After AEC", src: "/audio/cabin-voice-lab/echo-aec.ogg", note: "Residual after the adaptive filter, from a cold start. Same gain as the mic clip." },
+  ]}
+  caption="Both clips share one normalisation gain, so the level difference is real. 12 s, 16 kHz."
+/>
+
+## 4. Separating the seats
+
+### PIC: a calibrated spatial inverse
+
+In distributed mode, four mics (physical labels 2, 5, 7, 8) are assigned to the four seats. Each still hears all four talkers. Passenger interference cancellation inverts that mixing per frequency bin. With $H(k)$ the $4\times4$ matrix of measured seat-to-mic transfer functions:
+
+$$
+W(k) = \operatorname{diag}\!\big(\operatorname{diag} H(k)\big)\,\big(H^{H}H + \lambda I\big)^{-1} H^{H},
+\qquad
+\lambda = 0.02\,\frac{\operatorname{tr}(H^{H}H)}{4}
+$$
+
+The left factor sets the target response: each zone output should sound like its seat's talker *as heard at that seat's own mic*, not a whitened source estimate. The Tikhonov term $\lambda$ keeps ill-conditioned bins from exploding, and rows are norm-capped for the same reason. A strength control blends the demixed output with the original channel.
+
+This is an LCMV-style baseline calibrated on fixed seat positions — not adaptive subtraction and not a trained separator. It never sees clean passenger speech. Regularisation relaxes the exact constraints, so some target attenuation is expected, and the validation measures it rather than hiding it.
+
+### Beamforming on the shared array
+
+The other configuration uses the eight-mic circular array on the dashboard, forming four seat-directed beams from the same eight channels:
+
+- **DSB** aligns each mic on the first significant arrival in the measured IR (15% of the peak, so it locks onto the direct sound, not the strongest reflection) and averages.
+- **MVDR** uses relative transfer functions from the measured IRs and a per-seat noise covariance. The covariance is updated from the *observed* mic data, weighted by soft masks from a calibrated source estimate, so each seat's covariance learns "everything that isn't this seat". Diagonal loading plus a norm cap, weights refreshed every 100 ms.
+
+The STFT is a 320-point sqrt-Hann with a 160 hop, so each spatial stage adds exactly one block (10 ms) of delay, and a test checks identity reconstruction.
+
+### Measured separation
+
+The repo evaluates PIC by passing each **isolated** source through the same linear operator, which gives exact signal-to-interference ratios per zone (closed windows, fixed seats, seconds 3–10):
+
+| Zone | Input SIR | Output SIR | Gain | Target power change |
+|---|---:|---:|---:|---:|
+| Driver | −1.67 dB | 4.87 dB | **+6.5 dB** | −1.04 dB |
+| Front passenger | 2.52 dB | 9.28 dB | **+6.8 dB** | −1.48 dB |
+| Rear left | −0.51 dB | 7.69 dB | **+8.2 dB** | −0.96 dB |
+| Rear right | 0.71 dB | 7.63 dB | **+6.9 dB** | −0.91 dB |
+
+Roughly 6.5–8 dB of interference reduction for about 1 dB of target loss. That last column is why the evaluation uses separated sources: a total-energy ratio would count losing your own speech as "suppression". What this does **not** measure is robustness to head movement or unseen positions — the steering is calibrated on the same IRs it is evaluated on, and the README is explicit that this is calibrated performance, not generalisation.
+
+## 5. Mixing and enhancement
+
+**The mixer** (PIC off, or array mode) shares gain by smoothed energy above a tracked floor. Gains always sum to one and move gradually, so overlapping talkers stay audible and nobody gets switched off mid-word. It is not separation, and residual noise can open a channel.
+
+**Routing is strict.** PIC on means four zones and **four independent enhancer states**; PIC off means mix first, then one. A zone's noise estimate or recurrent state never sees another zone's audio.
+
+**Wiener** is a decision-directed gain with minimum-statistics noise tracking. The verification audit found a real bug here: tracking minima of the raw per-frame power biased the noise estimate towards zero, so stationary noise eventually passed through untouched. Tracking minima of a *smoothed* spectrum, with bounded bias compensation, took suppression on the seeded stationary-noise test from **0.38 dB to 13.86 dB**. A companion test checks that a strong new tone still passes, so the fix didn't just turn the suppressor up.
+
+**DeepFilterNet3** runs out of process through a small Rust bridge over the official model: interleaved little-endian `f32` on stdin/stdout, one independent `DfTract` per channel, and a JSON handshake that reports the model's real delay:
+
+```rust
+let latency = states[0].fft_size - hop + states[0].lookahead * hop;
+writeln!(output, "{{\"ready\":true,\"hop\":{hop},\"rate\":48000,\"delay_samples\":{latency}}}")?;
+```
+
+The model runs at 48 kHz in 480-sample hops, so Python wraps it in a stateful 16→48→16 kHz FIR resampler — upsampling cannot restore content above 8 kHz, and the README says so. A test runs one channel through a four-instance bridge and compares it with a separate mono instance, to catch any state leaking between seats.
+
+Here is the full scene — four people talking at once, music at −12 dB, road and fan noise — heard at the driver's zone after each stage:
+
+<AudioCompare
+  title="Full cabin, driver zone"
+  stages={[
+    { label: "Mic in", src: "/audio/cabin-voice-lab/full-mic.ogg", note: "Driver mic: all four talkers, music echo, road and HVAC noise." },
+    { label: "After AEC", src: "/audio/cabin-voice-lab/full-aec.ogg", note: "Music echo removed. At −12 dB playback the echo is a small part of this mix, so the change is subtle." },
+    { label: "After PIC", src: "/audio/cabin-voice-lab/full-pic.ogg", note: "Driver zone after the spatial inverse: the other three seats pushed down." },
+    { label: "Final", src: "/audio/cabin-voice-lab/full-out.ogg", note: "After Wiener enhancement (15 dB suppression limit)." },
+  ]}
+  caption="Rendered with the repo's own Scene and Pipeline; seconds 2–12 of the 'overlap' scenario, where all four seats talk simultaneously — the hardest case. One normalisation gain across all four clips."
+/>
+
+Overall level falls from −18.4 dBFS at the mic to −22.1 after PIC and −24.4 at the output. That is energy, not quality — less energy can mean less noise, less of the target, or both — which is exactly why the separation numbers above are computed per source.
+
+## 6. Real time, honestly
+
+PortAudio callbacks only move bounded blocks through queues. Scene simulation, DSP, inference and statistics run in a worker thread; recording goes to a third, disk-writer thread. That keeps inference and disk I/O out of the hardware callback — but Python queues and scheduling are still soft real time, and nothing claims otherwise.
+
+The budget is 10 ms per block. Measured processing time per block (10 s runs, model start-up excluded, a Linux cloud CPU — not a laptop guarantee):
+
+| Mode | Enhancement | Out ch | Mean | p95 | Max |
+|---|---|---:|---:|---:|---:|
+| Distributed PIC | Wiener | 4 | 0.78 ms | 1.11 ms | 1.79 ms |
+| Distributed PIC | DeepFilterNet3 | 4 | 4.70 ms | 7.16 ms | 54.87 ms |
+| Distributed mix | Wiener | 1 | 0.83 ms | 1.14 ms | 6.62 ms |
+| Distributed mix | DeepFilterNet3 | 1 | 1.72 ms | 2.27 ms | 18.41 ms |
+| Array DSB | Wiener | 1 | 1.45 ms | 1.87 ms | 26.77 ms |
+| Array DSB | DeepFilterNet3 | 1 | 2.46 ms | 3.45 ms | 21.96 ms |
+| Array MVDR | Wiener | 1 | 1.94 ms | 3.16 ms | 33.33 ms |
+| Array MVDR | DeepFilterNet3 | 1 | 2.97 ms | 4.43 ms | 8.12 ms |
+
+The p95 column is comfortable everywhere; the max column is not. Four DeepFilterNet streams average under half the budget, but the worst block took 55 ms. That is why the dashboard reports **deadline misses and device underruns as counters**, rather than a single latency figure the system can't back up.
+
+## 7. What gets logged
+
+### Every block: a telemetry snapshot
+
+The worker publishes a snapshot each block, streamed to the dashboard over a WebSocket: per-mic, per-zone and output levels in dBFS, mixer gains, processing time, deadline misses, dropouts, whether the AEC is adapting, its coherence, queue depth, and a decimated waveform.
+
+**ERLE is reported only when it is valid.** It uses the simulator's ground truth to check that no talker and no noise is active; otherwise the value is `null`, not a misleading total-energy ratio:
+
+```python
+echo_only = (np.max(abs(truth["speech"])) < 1e-10
+             and np.max(abs(truth["noise"])) < 1e-10 and self.config.music)
+erle = 10*np.log10(mean(mic**2) / mean(clean**2)) if echo_only else None
+```
+
+This is the one place ground truth is allowed near the live path — to decide whether a metric is meaningful, never as an input to processing.
+
+### Recordings: synchronised taps plus a metadata log
+
+Recording is opt-in. You choose taps — **Mic In** (before AEC), **Final Output**, and optionally the playback **reference** — and each is written as a 16 kHz float32 multichannel WAV. All taps start on the same block and have the same frame count. Alongside them goes a schema-v2 JSON file. A real one, trimmed:
+
+```json
+{
+  "schema_version": 2,
+  "id": "session-46b92aad8096",
+  "start_engine_sample": 1182560,
+  "samples": 63680,
+  "complete": true,
+  "files": {
+    "mic_in": { "channels": 4,
+                "channel_labels": ["Microphone 2", "Microphone 5", "Microphone 7", "Microphone 8"] },
+    "output": { "channels": 4,
+                "channel_labels": ["Driver", "Front passenger", "Rear left", "Rear right"] }
+  },
+  "alignment": {
+    "clock": "Common 16 kHz simulation clock; identical capture start and block counts",
+    "output_time_shifted": false,
+    "known_buffering_delay_ms": 20.0
+  },
+  "tap_definitions": {
+    "mic_in": "Simulated mixed cabin microphone signal before AEC (not the dry headset source)",
+    "output": "Final processing output before headphone gain and monitor clipping"
+  },
+  "initial_config": { "aec": true, "pic": true, "enhancement": "wiener", "...": "..." },
+  "events": [ { "sample": 0, "config": { "...": "..." } } ],
+  "final_config": { "...": "..." }
+}
+```
+
+The decisions behind that file:
+
+- **Every control change is an event indexed by sample**, so a take with an AEC toggle in the middle can be cut at exactly the right place.
+- **The output is not time-shifted.** Causal DSP delay stays in the audio, and the metadata carries the known buffering delay (20 ms here: 10 ms per STFT stage), updated in later events when the configuration changes. Sample-synchronous capture does not mean latency-compensated content, and the file says which one you have.
+- **Tap definitions travel with the data.** "Mic In" means the simulated mixture before AEC, not the headset signal, and the JSON says so, so nobody has to guess six months later.
+- **No silent splicing.** The disk writer has a bounded queue of 200 blocks (2 s). If it fills, the take stops and is marked incomplete instead of dropping blocks and joining audio that wasn't contiguous. On an I/O error, files are truncated, where possible, to the last block every tap wrote successfully.
+- **Monitor gain and clipping never touch the recorded taps.** A test checks this.
+
+### Spectrograms that can be trusted
+
+The live spectrograms use a display-only STFT (25 ms periodic Hann, 512-point FFT, 10 ms hop) on a **fixed −100 to 0 dBFS scale with no auto-gain**, so a quieter output actually looks quieter. A test feeds a 1 kHz tone and checks both the bin and the expected 6 dB step for a factor-of-two amplitude change. The server keeps a bounded six-second history, and the UI draws every intervening column rather than just the latest frame.
+
+## 8. Evaluation: what is tested, and what isn't
+
+The suite has **56 pytest cases, all passing with zero skips** in the latest audit, including the real DeepFilterNet runtime. Grouped by what they protect:
+
+| Area | Examples of what is asserted |
+|---|---|
+| DSP correctness | streamed convolution equals whole-signal convolution; STFT reconstructs with exactly one block of delay; resampler is continuous across blocks |
+| AEC | learns an *unknown* echo path; freezes without a reference; stays stable on narrowband music; distortion changes only the echo, never the reference |
+| Spatial | PIC preserves the target and reduces other sources on a known mixing system; shared-array mode cannot enable PIC; the beamformer preserves a coherent target |
+| Enhancement | Wiener attenuates stationary noise and a 0 dB limit is identity; a strong new tone survives; DeepFilterNet streams are independent; a custom model's invalid output fails loudly |
+| State and switching | bypass keeps AEC and enhancer warm; NS bypass preserves exact enhancer state; running bypasses log their delay changes |
+| Logging | taps are exact and sample-synchronous; recording is opt-in; overflow never splices audio; monitor gain never changes the output |
+| Robustness | a failed device start closes the stream; a model-switch failure leaves the running pipeline intact; missing AI fails explicitly rather than silently falling back |
+
+Beyond pytest, `scripts/verify.py` checks every bundled asset, compares a fresh byte-range download from Zenodo with the bundled file byte for byte, runs the eight-mode benchmark, and does a 30 s soak with four DeepFilterNet streams, all three recording taps, spectrograms and mid-run bypass switches.
+
+The audit found and fixed five real problems — the Wiener noise-floor bug above, a speech download that a manifest alone could mark as complete, an audio stream left open after a failed start, model-load errors surfacing as generic 500s, and a downloader that could fail while still showing "Downloading".
+
+Just as important is the list of things the project **does not claim**:
+
+- no live STOI/PESQ or perceptual-quality score — energy reduction is not quality;
+- no robustness to head movement or unseen seat positions for PIC or MVDR;
+- no measured round-trip latency on real hardware, and no drift correction between separate input and output devices;
+- interactive browser QA and physical headset testing are listed as still to do, not as done.
+
+Writing down what you haven't verified is cheap, and it stops a demo from being mistaken for a product.
+
+## 9. What I'd build next
+
+1. **Residual echo suppression.** The 5.4 dB nonlinear ERLE is the clearest gap. A reference-aware residual suppressor after the linear AEC is the standard answer.
+2. **A better double-talk detector** than the coherence heuristic, validated on real double-talk.
+3. **Held-out positions and head movement** for PIC and MVDR, so separation can be quoted as generalisation rather than calibration.
+4. **A real VAD for the mixer**, and state-preserving crossfades so mode switches are gapless.
+5. **Hardware latency and drift measurements** on the target laptop.
+
+The next post moves up the stack: [QuizVaani](https://github.com/raikar8/QuizVaani), a voice agent where the same habits — measure first, log what matters, gate every change on an eval — apply to speech recognition, turn-taking and an LLM.
+
+---
+
+*Source: [github.com/raikar8/cabin-voice-lab](https://github.com/raikar8/cabin-voice-lab). The clips and the ERLE curve were rendered with the repo's own pipeline by a script kept in this site's repository.*
+
+*Credits: cabin acoustics from **CAVEMOVE v4** (FORTH-ICS; Stefanakis, Kalaitzakis, Symiakakis, Pavlidi), [doi:10.5281/zenodo.17404917](https://zenodo.org/records/17404917), CC BY 4.0. Speech from **LibriSpeech** dev-clean (Panayotov, Chen, Povey, Khudanpur), [OpenSLR SLR12](https://www.openslr.org/12), CC BY 4.0. **DeepFilterNet** by Hendrik Schröter et al., MIT/Apache-2.0. The music is the project's own synthetic instrumental. The audio clips are processed renders, not original dataset recordings.*

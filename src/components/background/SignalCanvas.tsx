@@ -79,8 +79,10 @@ export function SignalCanvas() {
 
     function resize() {
       const dpr = window.devicePixelRatio || 1;
-      width = window.innerWidth;
-      height = window.innerHeight;
+      // clientWidth excludes the vertical scrollbar; innerWidth would make the
+      // fixed canvas overhang it and add a horizontal scrollbar.
+      width = document.documentElement.clientWidth;
+      height = document.documentElement.clientHeight;
       canvas!.width = width * dpr;
       canvas!.height = height * dpr;
       canvas!.style.width = width + "px";

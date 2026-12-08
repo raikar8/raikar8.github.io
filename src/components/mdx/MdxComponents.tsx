@@ -1,10 +1,16 @@
 import type { MDXComponents } from "mdx/types";
 import { Callout } from "./Callout";
 import { VideoPlayer } from "./VideoPlayer";
+import { AudioCompare } from "./AudioCompare";
+import { ErleChart } from "./ErleChart";
+import { SignalFlow } from "./SignalFlow";
 
 export const mdxComponents: MDXComponents = {
   Callout,
   VideoPlayer,
+  AudioCompare,
+  ErleChart,
+  SignalFlow,
 
   img: (props) => (
     <span className="my-8 block">
