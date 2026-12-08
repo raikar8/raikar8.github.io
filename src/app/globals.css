@@ -738,6 +738,7 @@ code:not(pre code) {
   color: var(--text-secondary);
 }
 .chart-swatch { display: inline-block; width: 0.8rem; height: 2px; border-radius: 2px; }
+.chart-swatch-block { width: 0.65rem; height: 0.65rem; border-radius: 2px; }
 .chart-plot { position: relative; }
 .chart-plot svg { display: block; width: 100%; height: auto; touch-action: pan-y; }
 .chart-tick,
@@ -746,6 +747,8 @@ code:not(pre code) {
   font-size: 10px;
   fill: var(--text-muted);
 }
+.chart-tick.chart-label { font-size: 11px; fill: var(--text-secondary); }
+.chart-tick.chart-value { font-size: 11px; fill: var(--text); paint-order: stroke; stroke: var(--bg-surface); stroke-width: 4px; stroke-linejoin: round; }
 .chart-tooltip {
   position: absolute;
   top: 0.5rem;

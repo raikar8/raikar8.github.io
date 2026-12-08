@@ -1,0 +1,532 @@
+---
+title: "QuizVaani: A Full-Duplex Voice Quiz Host on a CPU, and the Evals That Steer It"
+date: "2026-12-08"
+tags: ["Voice Systems, Measured", "Voice Agents", "Echo Cancellation", "Turn-taking", "Evals", "LLM Guardrails"]
+description: "A local, interruptible voice quiz host: WebRTC echo cancellation feeding two VADs, Smart Turn endpointing with speculative Whisper, a 3B LLM that never sees the answer key, and an eval harness that gates every change."
+summary: "A spoken quiz show you can talk over, running entirely on a CPU-only laptop: how the echo canceller, two voice detectors, an end-of-turn model, Whisper, rules and a small LLM are wired together, what each turn logs, and the eval harness that decided which optimisations shipped."
+featured: true
+---
+
+*Part 2 of **Voice Systems, Measured**. [Part 1](/blog/cabin-voice-lab) built a car-cabin front end. This one moves up the stack to a full voice agent.*
+
+---
+
+**QuizVaani** is a spoken quiz show. A host reads a question and four options. You answer out loud, and you can cut in while it is still reading. You can ask for a fifty-fifty or a hint, change your mind, and lock in. The host reacts and moves on. There are 1,000 questions across history, geography, entertainment and sports, with difficulty that adapts per player and theme.
+
+The constraint that shapes everything: **it runs entirely on one CPU-only Windows laptop** (Ryzen AI 5 330, 4 cores, 15 GB RAM, no usable GPU), on the laptop's own speakers and microphone, with nothing sent off the machine.
+
+That makes it a compact case study in voice-agent engineering. Every hard problem is present:
+
+- the host hears itself through the speakers;
+- the player pauses mid-answer to think;
+- a 3-billion-parameter model is clever enough to answer the question on the player's behalf;
+- every second of latency is felt.
+
+<Callout type="info">
+**Where the numbers come from.** Every figure below was measured on that laptop and comes from the project's own implementation notes, its eval runs (`logs/evals/`), its committed baseline (`evals/baseline.json`), or renders made with its code. Simulated results are labelled as simulated. Real-room results are labelled as real.
+</Callout>
+
+## 1. Architecture: a cascade with code in the middle
+
+The game is a **cascade**: separate models hear, think and speak, joined by deterministic code. The design follows directly from the constraints:
+
+| Constraint | Consequence |
+|---|---|
+| CPU only, Windows | Small ONNX and CTranslate2 models; no PyTorch at run time |
+| Everything local and free | Ollama for the LLM, faster-whisper, Piper/Kokoro, Silero |
+| A quiz must be exactly right | Correctness, scores and facts are computed by code, never generated |
+| A small local LLM (3B) | Narrow, schema-constrained tasks, with rules behind it as a safety net |
+| Laptop speakers and microphone | Real echo cancellation is required before barge-in can work |
+| A game can be killed at any moment | The whole game state is saved to SQLite after every move |
+
+A turn can take one of three paths through the pipeline. Pick one:
+
+<SignalFlow preset="quizvaani" />
+
+Two things in that diagram matter more than any single model:
+
+- **Correctness lives in code.** The model that reads the player's words never sees the answer key. The verdict is `chosen_letter == correct_letter`, computed in the engine.
+- **Work starts before the turn ends.** Recognition and understanding are launched *speculatively* at the player's first pause. That is most of why a turn went from 3.9–5.5 s to 2.9–3.0 s (end of speech to "understood", in simulation).
+
+## 2. Full duplex: two streams, one echo canceller
+
+"Full duplex" here means the microphone and speakers run continuously, together, for the whole game. Turn-taking is not a hardware switch. It is a decision made in software on a live stream. Two PortAudio streams (via `sounddevice`) are opened once:
+
+| Stream | Rate | Block | Why |
+|---|---|---|---|
+| Output | 48 kHz mono | 480 samples (10 ms) | One output block maps onto exactly one 10 ms reference block for the canceller |
+| Input | 16 kHz mono | 160 samples (10 ms) | The rate Silero and Whisper want; 10 ms is the canceller's frame |
+
+The audio callbacks do almost nothing: a few numpy operations to mix voice, effects and music, plus a call into the native canceller. Synthesis runs on a speaker thread, so the main thread is always free to listen while the host talks. A barge-in calls `flush_voice()` under the same lock the output callback takes, so the host goes silent within one 10 ms block.
+
+### The problem: a VAD answers "is this speech?", not "whose?"
+
+With loudspeakers, the microphone hears the host. Measured on the laptop, with the host talking and nobody else in the room:
+
+| Quantity | Value |
+|---|---|
+| Room noise floor at the mic (RMS) | 0.0041 |
+| Host's voice at the mic | 0.0230 (15 dB above the floor) |
+| Echo coupling (mic level / played level) | 0.17 |
+| Echo delay, speaker to mic including buffers | ~190 ms |
+| VAD frames scored as speech (threshold 0.5 / 0.7) | **87% / 78%** |
+
+Without treatment, the host would interrupt itself almost continuously.
+
+### The first design failed, and the logs said why
+
+The first version had no canceller. It learned the echo's coupling and delay from host-only stretches and predicted the echo level. A barge-in was allowed only when the VAD said "speech" *and* the mic was 8 dB above the predicted echo.
+
+It passed in simulation. In the real room it **never fired once in 29 turns**. The session logs showed this directly: 29 `heard` events and no `barge_in` event across three sessions.
+
+The estimate stacked a 95th-percentile ratio, a peak-held reference and a margin, which put the bar about ten times above the real echo. But the deeper lesson was this: *loudness cannot separate host from player*. A player sitting back from a laptop is often no louder than speakers a few centimetres from the microphone.
+
+### What works: cancel, then detect
+
+Everything the game plays is also handed to WebRTC's audio processing module, through the `aec-audio-processing` package (BSD-3, a 0.9 MB wheel):
+
+```python
+ap = AudioProcessor(enable_aec=True, enable_ns=True, ns_level=1,
+                    enable_agc=False, agc_mode=1, enable_vad=False)
+ap.set_stream_format(16000, 1)
+ap.set_reverse_stream_format(16000, 1)
+ap.set_stream_delay(int((out.latency + in_.latency) * 1000))   # a starting hint only
+```
+
+The output callback averages each group of three 48 kHz samples down to 160 samples at 16 kHz and feeds that to `process_reverse_stream()`. The input callback runs `process_stream()` on each mic block and queues **both** the raw and the cleaned block.
+
+The canceller tracks the delay itself, so there is no calibration phase. AGC stays off for a reason that comes up in section 8: a changing gain breaks the linear echo model the canceller relies on.
+
+Measured live on the laptop:
+
+| | Before cancelling | After cancelling |
+|---|---|---|
+| Host's voice level at the mic | 0.0230 | 0.0042 (the noise floor) |
+| VAD frames scored as speech, offline | 87% | 1% |
+| VAD frames flagged as "player", real engine, a full question | — | **0 of 471** |
+
+### Two views of the same microphone
+
+The canceller is not free. During double talk it attenuates the player too. Offline, it kept 58% of the level of a player as loud as the echo, and 80–85% of a louder one. So the engine keeps both signals and gives each one the job it does well. That means **two Silero instances**, because the model carries recurrent state per stream:
+
+| Signal | Used for | Why |
+|---|---|---|
+| **Cleaned** | Barge-in detection while the host talks | The only signal in which "speech" means "the player" |
+| **Raw** | Endpointing, and the audio sent to Whisper | Once the host is cut off, it has no echo, and it is untouched by the canceller |
+
+Here is that split on a rendered scene. The host (Kokoro `hm_omega`, the game's default voice) reads a question. The player cuts in at 4.6 s with "I think it's Bhopal." The echo path is the eval's "typical" room: 60 ms delay, RT60 0.3 s, echo roughly as loud as the player. Everything downstream is the game's own code: the canceller as configured above, Silero, and the barge-in rule.
+
+<VadTrace />
+
+<AudioCompare
+  title="Barge-in: the host reads, the player cuts in at 4.6 s"
+  stages={[
+    { label: "Host output", src: "/audio/quizvaani/host.ogg", note: "What the speakers play. The host stops 50 ms after the barge-in rule fires." },
+    { label: "Microphone", src: "/audio/quizvaani/mic.ogg", note: "Echo of the host through the simulated room, plus room noise, plus the player." },
+    { label: "After AEC", src: "/audio/quizvaani/clean.ogg", note: "The cleaned signal the barge-in detector hears. 33 dB of echo removed while the host talks alone." },
+  ]}
+  caption="All three clips share one normalisation gain. 9.8 s, 16 kHz. Voices: Kokoro v1.0 (Apache-2.0), hm_omega as host and hf_alpha as player."
+/>
+
+### The barge-in rule: most of a window, not N in a row
+
+The decision rules live in `quiz/audio/decisions.py`. The game engine and the VAD lab both import that file, so the lab measures exactly what the game does:
+
+```python
+class BargeInRule:
+    def __init__(self, threshold=0.6, min_speech_ms=320, level_factor=2.0):
+        frames = min_speech_ms / FRAME_MS                     # 32 ms Silero frames
+        self.window = deque(maxlen=max(2, round(frames * 1.3)))   # 13 frames
+        self.needed = max(2, round(frames * 0.8))                 # 8 of them
+
+    def update(self, prob, level=None, floor=None) -> bool:
+        theirs = prob >= self.threshold
+        if theirs and level is not None and floor is not None:
+            theirs = level > self.level_factor * max(floor, 0.0005)
+        self.window.append(theirs)
+        return theirs and sum(self.window) >= self.needed
+```
+
+Speech has gaps between syllables. Requiring 8 of the last 13 frames tolerates those gaps without slowing the trigger. The noise floor is learned from frames the cleaned VAD scores below 0.3, so the level gate adapts to the room. That is a level test *relative to the cleaned floor*, not the failed comparison against echo.
+
+Three more details came out of real-room failures:
+
+- **Pre-roll must reach back past the detection window.** With 0.32 s of pre-roll and a 0.42 s window, the start of an interruption was lost, and "I think it's the Pacific Ocean" came back as "*Link* it's the Pacific Ocean". Pre-roll is now the window plus six frames (~0.6 s).
+- **The echo tail.** The host counts as "playing" for 350 ms after its last sample, which covers buffer latency and room reverberation.
+- **A last line of defence.** If a barge-in transcript mostly matches the words the host was saying (a three-word-sequence overlap of 60% or more), it is treated as leaked echo and discarded.
+
+The pre-roll has a cost, and the render above shows it. The captured span reaches back into the host's speech, so Whisper heard **"Option B. I think it's Popal."** from the raw capture, and "I think it's Popal." from the cleaned one. The game's rules read the first as *answer B*: the host's own words became the player's answer.
+
+The safety net is the lock-in step. A hedged "I think it's..." makes the host ask "shall I lock it?" before anything is scored. The eval harness measures this failure directly (section 8). On the real laptop it is much milder: 6 to 8 of 8 cut-ins were understood across the echo-room runs.
+
+## 3. Knowing when the player is done
+
+The first version ended a turn after **0.85 s of silence**. That one number is wrong in both directions:
+
+- it adds 0.85 s of dead air after every complete answer ("Option B.");
+- it cuts off a player who pauses to think ("I think it's ... New Delhi" became "I think it's").
+
+### An end-of-turn model, and why it can't be the only judge
+
+**Smart Turn v3.2** (pipecat-ai, BSD-2) is a Whisper-tiny encoder with a small classifier head: 8.7 MB as int8 ONNX. It takes the last 8 seconds of audio and returns the probability that the speaker has finished, judged from intonation and rhythm, not words. It runs once per pause, after 256 ms of silence, and costs about 40 ms. Its front end is Whisper's log-mel spectrogram, which faster-whisper already ships, so it needed no new package.
+
+Probing it on synthesised speech showed where it can and can't be trusted:
+
+| Phrase | p(finished), host voice | p(finished), second voice |
+|---|---|---|
+| "I think it's New Delhi." | 0.98 | 0.88 |
+| "Sachin Tendulkar." | 0.98 | 0.94 |
+| "Option B." | **0.21** | **0.02** |
+| "Yes, lock it." | **0.44** | **0.04** |
+| "Hmm, let me think, it could be" | 0.04 | 0.01 |
+| "I think it's" | **0.59** | **0.63** |
+
+It is confident and right on full sentences and on trailing-off ones, but it badly underrates short commands. Those are exactly the replies a quiz is full of. So the model is one of several ways a turn can end, never the only one. The rule, checked on every 32 ms frame of silence:
+
+```
+silence >= 192 ms   start Whisper on the audio so far (and, from its result, the LLM)
+silence >= 256 ms   ask Smart Turn once                  -> end if p >= 0.7   "sounded finished"
+any time            early transcript is a full reply     -> end               "words complete"
+silence >= 1.6 s    nobody pauses this long mid-answer   -> end               "long pause"
+speech resumes      discard everything started for this pause (pause ids)
+after the turn      transcript ends on a trailing word   -> keep listening    "trailed off"
+```
+
+"Words complete" is `Brain.sounds_complete`: the instant rule-based interpreter run on the *speculative* transcript. "Option B" is complete whatever its intonation. A wrong "complete" is cheap, because an answer is only highlighted until the player locks it.
+
+**Trailing off** catches what the audio model gets wrong. When the transcript ends on a word no reply ends on (`nlu.trails_off`: "it's", "the", "of", "umm", "option"...), the game keeps listening for 2 s more, at most twice per turn. Audio that arrived during transcription is kept, so nothing is lost.
+
+The word list is deliberately short. "So" ("I think so"), "it" ("lock it"), "in" ("lock it in") and "be" (*Let It Be* is an answer in the bank) end real replies, so they are left out. A unit test runs every option text in the bank, alone and after "I think it's", against the list.
+
+### Ending turns sooner exposed an LLM problem
+
+Given only "I think it's...", the 3B model returned the *correct* option. It knows the trivia, and it answered the question itself.
+
+Now an `answer` reading is accepted only if the words name something beyond fillers and hedges (`nlu.names_something`). Otherwise the rules decide, and they say `unclear`. This is the kind of bug that appears only when you change a neighbouring stage, which is the argument for end-to-end tests.
+
+<TurnLatency />
+
+The smart version roughly halves the wait for complete answers and doubles the longest tolerated thinking pause (0.85 s → 1.6 s). It is not deterministic, though.
+
+Whether a pause ends the turn can depend on whether the speculative transcript finishes before the pause limit. Three quick eval runs of **unchanged code** gave 0, 1 and 2 cut-offs out of 6. That finding shaped the harness: turn-taking metrics are reported but never gate a run (section 8).
+
+## 4. Recognition: Whisper, biased toward the four options
+
+`faster-whisper` (CTranslate2) with `base.en`: int8, 4 threads, beam size 3, temperature 0. About 0.5 s for a 2–3 s utterance, a real-time factor of about 0.3.
+
+- **Biasing via the initial prompt.** Before each question the app builds a prompt from the option texts and control phrases: "Option A, Mumbai. … Fifty-fifty. Repeat the question." Names and places then come out spelt the way the options are.
+- **Endpointing is ours.** Whisper's own VAD filter is off. It receives exactly one utterance, already cut by the engine.
+- **Speculative start.** Whisper doesn't stream word by word. "Streaming" here means starting at the first 192 ms pause on the audio so far. At ~0.5 s per utterance, that gets nearly all the benefit.
+- **A confidence gate.** An average log-probability below −1.3, or a no-speech probability above 0.85, drops the text and the host asks again. A wrong answer from a mishearing costs points; a repeat costs two seconds.
+- **Ghosts.** Whisper invents stock phrases from near-silence ("Thank you.", "Thanks for watching"). `guardrails.clean_transcript` drops them.
+
+Is the vocabulary hint worth it? The eval harness answers that with an A/B on identical audio (280 clips, three recogniser configurations):
+
+| | Understood | Option names | WER |
+|---|---|---|---|
+| The game's hint | **0.81** | **0.87** | 0.20 |
+| No hint (`whisper?hint=false`) | 0.52 | 0.34 | 0.38 |
+| Hint + "Hint. Lock it. Yes. No." | 0.80 | 0.85 | 0.19 |
+
+The hint is worth 29 points of task accuracy, so it stays. Adding the missing control words changes nothing that matters, so the hint stays as it is.
+
+## 5. Understanding: two LLM calls with different trust
+
+The LLM is `llama3.2` (3B) served by Ollama, called over plain HTTP with the standard library. It is used for two jobs that are deliberately kept apart:
+
+| | `understand` | `reply` |
+|---|---|---|
+| Job | What did the player mean? | What does the host say? |
+| Sees the answer key | **Never** | Only after the verdict is final |
+| Output | JSON constrained by a schema: `intent`, `option`, `theme` | One short sentence |
+| Temperature | 0 | 0.4 |
+| On failure | Rule-based understanding | A scripted line |
+
+This split is the main safety property of the game. The call that reads the player's words cannot leak the answer, be talked into revealing it, or be biased toward it, because the answer is not in its context.
+
+The reply call streams tokens and stops the model as soon as a third sentence begins. The verdict reaction is generated while the lock-in line and a 3.6 s suspense sting play, so its ~2 s is spent as drama, not dead air.
+
+### Rules in front of the model, and behind it
+
+`quiz/nlu.py` is a deterministic interpreter. It handles:
+
+- option matching by letter, position, or full or partial content;
+- negation ("not Mumbai") and changes of mind (the last option named wins);
+- how ASR writes bare letters ("see" for C).
+
+It plays four roles:
+
+1. **Skip the LLM when the rules are sure.** `sure_reading` commits only when nothing in the words turns the reading round or leaves it open. Negation, doubt, a trailing "…" or a stop request all go to the model. The comment in `brain.py` puts the saving at about 3 s on about half of turns.
+2. **Rescue.** When the model says `unclear`, the rules get a look, because small models stumble on one-word answers.
+3. **Cross-check** readings that are costly when wrong but easy to verify from the words. The fifty-fifty can't be undone, so the model's `fifty_fifty` counts only if lifeline vocabulary was actually said.
+4. **Fallback** when Ollama is down, slow or returns junk. The whole game runs and tests with no LLM at all.
+
+The evidence for (1) is in the eval. On 44 deliberately tricky phrasings, the rules commit to a reading 86% of the time and are right **every** time they commit (precision 1.0). `sure_reading` is stricter still, because some commitments are wrong in ways the set did not contain: "it is not A" read as A, "I don't want to stop" read as stop.
+
+### The bug the analytics found: a right answer scored wrong
+
+In a simulated voice game, the player said "I think it's Bhopal", which was correct, and lost the question. With Bhopal moved through all four positions, the model answered **B every time**.
+
+The prompt's first example was "I think it's New Delhi" with New Delhi at B. The model copied the letter instead of looking up the option. `llm_check.py` hadn't noticed, because its own test question also had the answer at B.
+
+Rewriting the examples helped but did not cure it: across three questions in all four positions, the model alone was right 7 times in 12. **The fix is in code.** When the model says `answer` and the words name a different option outright, the words win (note `llm_said_answer:B:words_name_C`). With that check: 12 of 12. A unit test uses a fake model that always says B.
+
+### Two latency bugs that were not the model's fault
+
+| Measurement | Value |
+|---|---|
+| LLM request via `localhost` vs `127.0.0.1` | **2.08 s** vs 0.01 s of overhead |
+| First understanding of a session, cold vs primed | **18–24 s** vs 2.5 s |
+| Prompt size / evaluation time when cached | ~1,000 tokens / 0.2 s |
+| Generation speed | ~16 tokens/s |
+
+**Windows resolves `localhost` to IPv6 first** and waits about two seconds before falling back, so every LLM call paid 2 s.
+
+Ollama caches a prompt prefix only once it has *seen* it since the model loaded. The old warm-up ("Reply with OK") loaded the model but not the 1,550-token understanding instructions. So the first real answer of a session read them cold: 22 s in one game, mid-question. `Brain.warm_up` now sends one throwaway call per system prompt in the background (`llm_primed` in the session log). The welcome and theme choice cover the 24 s.
+
+### Guardrails, condensed
+
+| Risk | Guardrail |
+|---|---|
+| LLM reveals the answer | The interpreting call never has the answer key; aliases for the correct option are kept out of every prompt (unit-tested) |
+| LLM marks a wrong answer right | The verdict is computed by code |
+| Malformed output | Schema-constrained decoding, then validation against the game phase |
+| Model answers for a player who named nothing | `answer` needs words beyond fillers |
+| Hint gives the answer away | Hints are written in advance; the loader rejects any hint containing the answer, an alias, or a word unique to the answer |
+| Host line contradicts or omits the verdict | Rejected; the scripted line is used |
+| Host line rambles or asks its own question | Trimmed to two sentences and 32 words, questions removed, else rejected |
+| Prompt injection in the player's words | Quoted as data, flagged and logged; nothing secret is in reach |
+| Work started on a pause acts on stale audio | Early ASR and understanding are keyed to a pause id and dropped when the player resumes |
+
+The 3B model does embellish ("Asia, the land of the rising sun"). These checks are what let LLM-written host lines stay switched on at all.
+
+## 6. Speaking: synthesis as a stream of sentences
+
+Two engines sit behind one interface: **Kokoro** v1.0 (natural, the default host `hm_omega`, ~2.6× real time) and **Piper** (L2-ARCTIC Indian-English voices, ~19× real time). Both are stock voices. No real person's voice is cloned.
+
+- **Sentence-level streaming.** A line is split into sentences, taking care with initials like "A. R. Rahman" and with ellipses. Each sentence is synthesised and queued while the previous one plays, so a barge-in wastes at most one sentence of synthesis.
+- **A deeper voice without another model.** The engine speaks slightly fast and the audio is stretched back by resampling, which lowers pitch and formants together (`pitch = 0.96`; larger shifts sound processed).
+- **Level matching and a 64-sentence cache**, so voices are interchangeable and repeated lines are instant.
+
+The eval puts first audio at 0.16 s p50 and 0.34 s p95: synthesis is not the bottleneck. Text normalisation is the weak spot, at 83% of number and symbol lines read as a listener expects. The misses: "Mt. Everest", "Louis XIV" (read as "Louis Roman 14"), and "1947" heard back as "1940s".
+
+## 7. Logging: three layers, each with a job
+
+### Session event streams
+
+Every game writes `logs/sessions/<session-id>.jsonl`, one event per line with a timestamp, a sequence number and an event name. A resumed game appends to its original file. Here are two real events from a game played on the laptop (timestamps and ids trimmed): a barge-in turn, and how it ended.
+
+```json
+{"event": "listen", "barged_in": true, "host_frames": 84, "speech_over_host": 8,
+ "can_barge": true, "turn_prob": 0.76, "end": "sounded finished", "silent_ms": 256,
+ "clean_floor": 0.00146}
+{"event": "barge_in", "asr_ms": 1218, "audio_s": 3.17, "avg_logprob": -0.65,
+ "early_asr": true, "turn_end": "sounded finished", "turn_prob": 0.76, "trailed_off": 0}
+```
+
+Read together, they tell the story. The host spoke for 84 frames, and the player's speech over it reached the 8-frame trigger. The turn ended because Smart Turn scored 0.76 at the 256 ms pause. Whisper's result came from the speculative run.
+
+`llm_call` events carry the prompt, output, latency, tokens and any guardrail notes. That is how the "Bhopal is always B" bug was traced from a flag to a cause in one file.
+
+Opik tracing of LLM calls exists but is **off by default**: a hosted tracer would send transcripts off the machine.
+
+### Analytics: latency decomposed at four marks
+
+`quiz/metrics.py` splits the number a player actually feels, from the end of their speech to the start of the host's voice, using `time.monotonic()` marks:
+
+```
+stop     the player stopped speaking      (engine: turn end minus the silence before it)
+end      the turn was judged over         (which rule fired)
+text     the transcript was ready         (after any trail-off continuation)
+meaning  the understanding was ready
+voice    the host's first sentence started playing
+
+endpoint_ms = end - stop    asr_wait_ms = text - end    understand_ms = meaning - text
+speak_ms = voice - meaning  response_ms = the sum
+```
+
+In a simulated voice game with the LLM, the p50 response was **3.19 s**:
+
+| Step | p50 |
+|---|---|
+| End of turn (`endpoint_ms`) | 256 ms |
+| Recognition still to wait for (`asr_wait_ms`) | 469 ms |
+| Understanding (`understand_ms`, the LLM) | **2,380 ms** |
+| Host starts speaking (`speak_ms`) | 78 ms |
+
+The breakdown makes the priority obvious: the LLM is now the slowest step by far, which is why skipping it when the rules are sure was the first optimisation. Other measurements are taken where the work happens:
+
+- Whisper's real-time factor (0.32) and Piper's (0.04);
+- Silero at 0.5 ms per frame, and Smart Turn at 47 ms per call;
+- Ollama's own `eval_duration` for tokens per second (~15);
+- time to first streamed token.
+
+The rest of the store:
+
+- **Machine health.** A low-priority sampler thread records CPU per core, clock speed as a share of its maximum (a throttling laptop slows every module at once), RAM, and Ollama's memory. That includes its *child* processes, because the model runs in `llama-server.exe` (2.2 GB) while `ollama.exe` holds about 20 MB.
+- **Audio-thread counters.** Dropouts are counted in the PortAudio callbacks with a lock-free increment, then merged by the sampler. Nothing in the audio thread may wait on a lock a database write could hold.
+- **Storage.** Everything goes into `logs/analytics.db` (SQLite: `turns`, `observations`, `health`, `counters`, `sessions`, `feedback`), written in batches. Simulations don't attach a store, so it holds only real games, and `[log] transcripts = false` keeps the words out.
+
+### Edge-case flags: from a moment to a test
+
+Every turn is checked against a set of rules when it closes:
+
+- `nothing_heard`, `low_confidence`, `unclear`;
+- `rules_overruled_llm`, `llm_unclear_rescued`;
+- `misheard_hint`, `copied_hint`;
+- `trailed_off`, `lock_declined`, `asked_repeat`;
+- `guardrail`, and `slow` (over 4 s).
+
+While playtesting, pressing **F** flags the last turn with a reason ("misheard me", "cut me off", "couldn't interrupt the host"...) and, optionally, what was actually said.
+
+Then the loop closes. `python -m quiz.analytics --to-evals` turns flagged moments into eval cases (reported apart, never gating, since they are known failures), and a fix shows up as "better". The habit written into the docs: after every ten real games, turn the top two or three edge cases into test cases.
+
+## 8. Evals: measure first, then optimise
+
+The project has an architecture decision record whose whole content is a process decision. **ADR-0001: measure first, then optimise.** Three options were weighed:
+
+| | A: swap models by feel | **B: evals first, then targeted fixes** | C: one speech-to-speech model |
+|---|---|---|---|
+| Cost | Free, but guessing | A few days of harness work | Needs a GPU |
+| Risk | A model that fixes one case quietly regresses others | Test sets need upkeep | Not real-time on this CPU; loses per-stage visibility |
+
+B won. Each optimisation in the ADR's ranked list ships only if its eval doesn't get worse.
+
+### The harness
+
+`python -m quiz.evals` measures every speech stage on fixed test sets. `--quick` takes about 3 minutes and runs before every merge; the full set takes about 12. Nothing touches a mic or speaker: all audio is generated and mixed in memory.
+
+| Component | Headline metric | What it means |
+|---|---|---|
+| nlu | `rules_acc`, `rules_sure_precision` | Rules alone on 44 tricky phrasings; precision when they commit |
+| asr | `task_acc`, `false_answer_rate` | The player's words, spoken, transcribed and read by the game's rules, give the right intent and option; and how often the game reads an answer that was never given |
+| tts | `wer`, `name_acc`, `norm_acc`, `first_audio_p50_ms` | The host's lines transcribed back cold; hard Indian names; numbers and symbols; time to first audio |
+| aec | `erle_db`, `self_barge_per_min`, `barge_caught`, `barge_task_acc` | Echo removed; the host interrupting itself (must be 0); cut-ins caught; and understood from the captured audio |
+| vad | `caught`, `fooled`, `stray_per_min` | The VAD lab's scorer on recorded and synthetic sessions |
+| turns | `cut_off_rate`, `understood_p50_ms` | The real conversation loop in a simulated room, on answers with thinking pauses |
+| spatial | `lateral_acc`, `front_back_db` | HRTF rendering of the host and effects on headphones |
+
+**Task metrics, not proxy metrics.** "the Hooghly" for "Hooghly" costs word error rate and nothing else; the wrong option letter is a real failure. So `task_acc` is "the number that matters", and `false_answer_rate` gates at one point, because a false answer costs the player while "unclear" only costs a repeat.
+
+**The test speech.** It is built from real bank questions and spoken by six player voices: three L2-ARCTIC Hindi-L1 speakers, two Kokoro Hindi voices and a US reference, never the host's voice. Each reply is heard in seven conditions: clean, reverb (RT60 0.6 s), far (2–3 m, 16 dB down), fan and hum, the game's own music, three-talker babble, and a door slam. Everything is seeded and cached.
+
+**Making it repeatable** took one non-obvious step. Piper samples each line with random noise, and with it on, identical code scored 0.92 and 0.58 on numbers in two runs. With the noise off, two back-to-back quick runs of unchanged code put all 81 comparable metrics within tolerance.
+
+### Gating
+
+A committed `evals/baseline.json` holds one set of numbers per mode, with the machine and commit they came from. Every run is compared with it:
+
+| Kind of metric | Worse by more than | Effect |
+|---|---|---|
+| Accuracy (`*_acc`, `caught`) | 3 points (10 for VAD and barge-in) | **Regression**, exit code 1 |
+| Error (`wer`) | 2 points | **Regression** |
+| Noise (`fooled`, `self_barge_per_min`, …) | 10 points / 0.3 per min / … | **Regression** |
+| Echo removed (`erle_db`) | 2 dB | **Regression** |
+| Timings (`*_ms`, `rtf`) | 30% | Warning only: machine-dependent |
+| Splits (by condition, voice, kind) | as above | Shown, never gating: small samples |
+| Turn-taking | as above | Shown, never gating: timing-dependent |
+
+Accepting a change means saving a new baseline from a run you have read and committing it with the change. **The baseline diff then shows, in review, exactly what the change did.**
+
+A change to the rules alone (`quiz/nlu.py`) doesn't change a single transcript. `python -m quiz.evals.rescore` re-reads the last run's stored transcripts and prints every reply whose reading changed ("fixed" or "BROKEN") in seconds.
+
+### What the baseline says
+
+Speech recognition on the generated set: **81.8% of 280 replies understood**, WER 0.20, 0.63 s p50 per reply. The splits are more useful than the headline:
+
+<EvalBars groups={["asr-condition", "asr-voice", "asr-kind"]} labels={["By condition", "By voice", "By reply kind"]} />
+
+Distance hurts most. Accent is the largest split: 0.70–0.79 for the L2-ARCTIC Hindi-speaker voices against 0.91 for the US voice.
+
+But synthetic voices are not people. The author's own recorded replies (40 at the usual spot, 15 from across the room) scored **94.5%** understood, with WER 0.07. **The generated numbers are pessimistic as absolutes and stay useful for ranking models and settings.**
+
+### Fix 1, measured: the word "hint"
+
+Across every source, one word was misheard everywhere. "Can I get a hint?" came back as:
+
+- "hand" and "hinged" from synthetic voices;
+- "a hit" from a real voice;
+- "Can I get in?" over a loud host.
+
+A second failure looked similar. In babble, Whisper sometimes wrote its own vocabulary hint back out: "Option A, Roger Federer. Option A, Roger Federer.", which the rules then read as answer A.
+
+Two changes went into `nlu.py`. Known mishearings of the hint request are read as the hint during a question. A transcript that reproduces the recogniser's own prompt is marked unclear, so the host asks again and the LLM is not asked.
+
+| | Before | After |
+|---|---|---|
+| Real voice: understood | 0.945 | **0.964** |
+| Real voice: requests | 10 of 11 | **11 of 11** |
+| Generated: understood | 0.811 | 0.818 |
+| Generated: read as an answer never given | 14 of 280 | **11 of 280** |
+| Understanding with the LLM (`llm_check`, 44 phrasings) | | 44 of 44 |
+
+`rescore` confirmed that nothing understood before was read differently afterwards.
+
+### Echo: simulation against the real laptop
+
+The echo eval runs the game's canceller and barge-in rule offline over five echo paths, including overdriven speakers that a linear canceller cannot model. The echo room (`python -m quiz.evals.echo_room`) does the same through the laptop's real speakers and microphone, prompting the player when to cut in.
+
+<EvalBars groups={["barge"]} />
+
+ERLE was ~41 dB simulated and at least 28 dB on the real laptop at usual volume, with **zero self-interruptions anywhere**. Barge-in was caught 7–8 of 8 times on the laptop, and the host stopped 0.22 s after the player's speech was detected.
+
+The simulation's loud and overdriven conditions are far harsher than these speakers. The simulated barge-in numbers are relative, not a forecast.
+
+The real-laptop runs also answered a question the docs couldn't. Laptops have their own voice processing, but Windows runs it only for *communications* streams. The echo room compared ours, the OS's, and both stacked:
+
+| | Ours (WebRTC) | OS only | Both |
+|---|---|---|---|
+| Echo left above the room noise | **3.6 dB** | 25.2 dB | 6.2 dB |
+| Our canceller removed | **31.1 dB** | — | 12.4 dB |
+| Host interrupted itself | **0** | 3 (+8 before the prompts) | 0 |
+| Interruptions caught | **8 / 8** in 0.22 s | 2 / 8 in 3.2 s | 8 / 8 |
+| Understood | **8 / 8** | 0 / 8 | 6 / 8 |
+
+The OS mode did not remove the game's echo. It did raise the room noise from about −51 to −42 dB, the mark of an automatic gain control. **A changing gain breaks the linear echo model**, so stacked under ours it cut our cancellation from 31 to 12 dB. That is why AGC is off in our configuration and `os_echo_cancel` stays false.
+
+The same harness quantifies the barge-in pre-roll problem from section 2. Over simulated cut-ins, what the player said was understood 43% of the time from the raw capture, 40% from the cleaned capture, and 60% from the player's voice alone. Cleaning the capture is not the fix. Starting the capture nearer the player's first word is.
+
+### The rest of the test pyramid
+
+| Level | What it covers |
+|---|---|
+| Unit tests (~106) | Engine, ledger, difficulty, lifelines, rules NLU, guardrails, LLM cross-checks, analytics, the VAD lab, the eval harness itself; every bank answer in every option position |
+| `tests/check_bank.py` | The 1,000 questions: no hint names the answer; no question reveals another's answer; distractors match the answer in kind and length |
+| `tests/llm_check.py` | Phrasings with the answer in every position, plus a scripted game, against the real Ollama |
+| `tests/e2e_text.py` | Scripted games through the real text-mode app in a separate process: lifelines, lock-in, stop and resume, every turn in `analytics.db` |
+| `sim_duplex`, `sim_game`, `sim_turns` | The real engine driven by a simulated room: echo, barge-in, endpointing, whole games timed to the host's voice |
+| `echo_check.py`, `echo_room` | The real engine on the real hardware |
+
+**The simulated room** is what made the audio logic testable without a sound card. It calls the engine's own audio callbacks in 10 ms blocks, as a driver would. Its defaults are calibrated from the laptop (17% coupling, 190 ms, noise 0.004), because the first barge-in design passed an uncalibrated simulation and failed in the room. *Simulation finds logic bugs; only the room validates acoustics.*
+
+## 9. Why not one speech-to-speech model?
+
+Open full-duplex speech models (Moshi and the models built on it) give turn-taking for free and answer in a fraction of the time. For this game, they lose on almost everything else:
+
+| Issue | Why it matters here |
+|---|---|
+| Hardware | Current open full-duplex models are 7–11B parameters and target data-centre GPUs; this target is a CPU laptop |
+| Exactness | A quiz must read the question word for word and never reveal the answer early. A cascade enforces that at a text checkpoint; audio-to-audio has none |
+| The answer-key rule | One model must hold the answer to announce the verdict, and then it can be coaxed into saying it |
+| Structured decisions | The game needs "which of A–D?" as a reliable value; tool calling in full-duplex models is still weak |
+| Echo still exists | A full-duplex model on loudspeakers still hears itself |
+| Debuggability | The barge-in bug was found from text logs in minutes; an end-to-end turn is one opaque step |
+
+The honest loss is latency and naturalness: about 3 s per turn against a few hundred milliseconds. The recommendation is to borrow end-to-end *ideas* that work on a CPU. Three are already done here: semantic end-of-turn detection, speculative recognition and understanding, and a streamed reply. If a GPU appears, the experiment worth running is a hybrid: a full-duplex model as the host's mouth and ears for timing, with this engine and its guardrails still deciding what is true.
+
+## 10. What I'd build next
+
+1. **Cancel stale LLM requests.** When a player pauses and then goes on, the discarded speculative call can still occupy Ollama and delay the real one by up to ~1.5 s.
+2. **Duck instead of stop** (ADR optimisation 4). Drop the host about 20% on a possible interruption and verify words before stopping, so most false barge-ins become a brief dip.
+3. **Start the barge-in capture nearer the first word**, so the host's own voice stops leaking into the pre-roll.
+4. **ASR built for short clips.** Whisper always encodes a 30 s window. Moonshine, `small.en` and distil-whisper go on the full eval against `base.en`, and a 1–1.5B LLM goes on the NLU eval.
+5. **Backchannels.** A scripted "take your time" during long pauses.
+6. **A human review of the question bank.** It is checked for structure and leaks, not for truth.
+
+The thread running through both posts is the same: put the numbers where the decisions are. In Cabin Voice Lab, that was ERLE reported only when it means something. Here, it is a baseline file whose diff shows what every change did.
+
+---
+
+*Source: [github.com/raikar8/QuizVaani](https://github.com/raikar8/QuizVaani). The barge-in clips and VAD trace were rendered with the game's own canceller, VAD and barge-in rule by a script kept in this site's repository. The other charts are drawn from the project's committed baseline and implementation notes.*
+
+*Credits: **Silero VAD** (MIT). **Smart Turn v3.2** by pipecat-ai (BSD-2). **faster-whisper** and OpenAI **Whisper** (MIT). **Llama 3.2** (Llama 3.2 Community License) via **Ollama**. **WebRTC** audio processing (BSD-3) via `aec-audio-processing`. **Kokoro v1.0** (Apache-2.0), the voices in the clips. **Piper** with **L2-ARCTIC** voices, used in the evals.*

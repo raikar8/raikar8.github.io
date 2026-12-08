@@ -3,6 +3,9 @@ import { Callout } from "./Callout";
 import { VideoPlayer } from "./VideoPlayer";
 import { AudioCompare } from "./AudioCompare";
 import { ErleChart } from "./ErleChart";
+import { EvalBars } from "./EvalBars";
+import { TurnLatency } from "./TurnLatency";
+import { VadTrace } from "./VadTrace";
 import { SignalFlow } from "./SignalFlow";
 
 export const mdxComponents: MDXComponents = {
@@ -10,6 +13,9 @@ export const mdxComponents: MDXComponents = {
   VideoPlayer,
   AudioCompare,
   ErleChart,
+  EvalBars,
+  TurnLatency,
+  VadTrace,
   SignalFlow,
 
   img: (props) => (

@@ -1,0 +1,68 @@
+{
+  "turns": {
+    "source": "tests/sim_turns.py, simulated room, synthetic player, with the LLM; medians of three runs",
+    "rows": [
+      { "said": "\"I think it's New Delhi.\"", "fixed": [2.11, 4.63], "smart": [1.33, 3.02] },
+      { "said": "\"Option B.\"", "fixed": [1.98, 3.88], "smart": [1.35, 2.94] },
+      { "said": "\"Yes, lock it.\"", "fixed": [1.98, 5.52], "smart": [1.33, 3.0] },
+      { "said": "\"I think it's … New Delhi.\"", "fixed": null, "fixedNote": "cut off → wrong", "smart": [1.45, 3.89] }
+    ]
+  },
+  "bars": {
+    "asr-condition": {
+      "title": "Replies understood by room and noise",
+      "unit": "share",
+      "reference": { "value": 0.818, "label": "all 280 clips" },
+      "caption": "40 clips per condition, six synthetic player voices rotated across them. Understood = transcribed by whisper base.en and read by the game's rules as the right intent and option.",
+      "items": [
+        { "label": "clean", "value": 0.95, "note": "room tone at -60 dBFS" },
+        { "label": "reverb", "value": 0.875, "note": "RT60 0.6 s" },
+        { "label": "fan", "value": 0.875, "note": "fan + mains hum, 10 dB below" },
+        { "label": "music", "value": 0.85, "note": "the game's own music, 8 dB below" },
+        { "label": "slam", "value": 0.85, "note": "a door slam mid-reply" },
+        { "label": "babble", "value": 0.75, "note": "three talkers, 10 dB below" },
+        { "label": "far", "value": 0.575, "note": "2-3 m away, 16 dB quieter" }
+      ]
+    },
+    "asr-voice": {
+      "title": "Replies understood by player voice",
+      "unit": "share",
+      "reference": { "value": 0.818, "label": "all 280 clips" },
+      "caption": "Synthetic voices only; the author's own recorded replies scored 0.964 after the 'hint' fix, so these are pessimistic as absolutes and useful as comparisons.",
+      "items": [
+        { "label": "Kokoro hm_omega", "value": 0.978, "note": "Kokoro Hindi-speaker voice" },
+        { "label": "Piper ryan (US)", "value": 0.913, "note": "US English reference" },
+        { "label": "Kokoro hf_alpha", "value": 0.83, "note": "Kokoro Hindi-speaker voice" },
+        { "label": "L2-ARCTIC TNI", "value": 0.787, "note": "Piper, Hindi L1 speaker" },
+        { "label": "L2-ARCTIC ASI", "value": 0.702, "note": "Piper, Hindi L1 speaker" },
+        { "label": "L2-ARCTIC SVBI", "value": 0.702, "note": "Piper, Hindi L1 speaker" }
+      ]
+    },
+    "asr-kind": {
+      "title": "Replies understood by kind of reply",
+      "unit": "share",
+      "reference": { "value": 0.818, "label": "all 280 clips" },
+      "caption": "Requests are weakest: \"hint\" is the one word misheard by every voice, real or synthetic.",
+      "items": [
+        { "label": "confirm", "value": 0.911, "note": "\"Yes, lock it.\" / \"No, wait.\"" },
+        { "label": "name", "value": 0.875, "note": "\"Is it Bhopal?\"" },
+        { "label": "letter", "value": 0.75, "note": "\"Option C.\" / \"the fourth one\"" },
+        { "label": "request", "value": 0.679, "note": "\"Can I get a hint?\"" }
+      ]
+    },
+    "barge": {
+      "title": "Barge-ins caught: simulated echo paths against the real laptop",
+      "unit": "share",
+      "caption": "Simulated rows: 6 cut-ins per condition through the game's canceller and rule. Laptop rows: 8 cut-ins each in the echo room, the author speaking. The overdriven simulations are far harsher than these speakers.",
+      "items": [
+        { "label": "sim · typical", "value": 1.0, "note": "60 ms, echo ≈ player, p50 delay 500 ms" },
+        { "label": "sim · delay off", "value": 1.0, "note": "real 200 ms, reported 60 ms" },
+        { "label": "sim · reverberant", "value": 0.833, "note": "RT60 0.7 s" },
+        { "label": "sim · loud", "value": 0.333, "note": "echo well above the player, mild overdrive" },
+        { "label": "sim · small speakers", "value": 0.167, "note": "strong soft clipping" },
+        { "label": "laptop · usual volume", "value": 0.875, "note": "7 of 8, host stopped in 0.22 s" },
+        { "label": "laptop · loud", "value": 1.0, "note": "8 of 8, host stopped in 0.22 s" }
+      ]
+    }
+  }
+}
