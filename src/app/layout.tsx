@@ -66,6 +66,10 @@ export default function RootLayout({
     >
       <body className="min-h-screen font-serif antialiased">
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false}>
+          <div className="space-sky" aria-hidden="true">
+            <div className="nebula" />
+            <div className="stars" />
+          </div>
           <SignalCanvas />
           <div className="glass-overlay" />
           <div className="relative z-10 flex min-h-screen flex-col">

@@ -5,7 +5,8 @@ import { useEffect, useRef } from "react";
 // Background: a slow, recorder-style speech waveform. Synthetic "syllables"
 // (bursts with attack/release and silent gaps) scroll in from the right and
 // fade out to the left, drawn as mirrored min/max columns like a DAW track,
-// over a faint centre line. Colours come from the theme's CSS variables.
+// over a faint centre line. Colours come from the theme's CSS variables: the
+// nebula gradient, magenta (oldest, left) through violet to cyan (newest, right).
 
 const COL_STEP = 4; // px between columns
 const BAR_W = 2; // px column width
@@ -45,8 +46,9 @@ function readColors() {
   const cs = getComputedStyle(document.documentElement);
   const get = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
   return {
-    from: get("--gradient-via", "#8B7CF6"),
-    to: get("--primary", "#4FD1C5"),
+    from: get("--gradient-to", "#F472B6"),
+    via: get("--gradient-via", "#A78BFA"),
+    to: get("--gradient-from", "#22D3EE"),
     line: get("--border-hover", "#33405A"),
     light: document.documentElement.classList.contains("light"),
   };
@@ -74,6 +76,7 @@ export function SignalCanvas() {
     function buildGradient() {
       gradient = ctx!.createLinearGradient(0, 0, width, 0);
       gradient.addColorStop(0, colors.from);
+      gradient.addColorStop(0.55, colors.via);
       gradient.addColorStop(1, colors.to);
     }
 
@@ -102,7 +105,7 @@ export function SignalCanvas() {
       const mobile = width < 768;
       const cy = height * (mobile ? 0.86 : 0.8);
       const maxH = height * (mobile ? 0.05 : 0.075);
-      const peak = colors.light ? 0.28 : 0.42;
+      const peak = colors.light ? 0.32 : 0.55;
 
       // centre line
       ctx!.fillStyle = colors.line;

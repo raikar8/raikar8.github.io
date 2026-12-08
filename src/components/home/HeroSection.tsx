@@ -18,9 +18,9 @@ export function HeroSection() {
         >
           <div className="relative">
             <div
-              className="absolute -inset-1 rounded-full opacity-30 blur-md"
+              className="absolute -inset-1 rounded-full opacity-60 blur-md"
               style={{
-                background: "linear-gradient(135deg, var(--gradient-from), var(--gradient-to))",
+                background: "linear-gradient(135deg, var(--gradient-from), var(--gradient-via), var(--gradient-to))",
               }}
             />
             <Image
@@ -35,7 +35,7 @@ export function HeroSection() {
           </div>
           <div>
             <h1
-              className="text-3xl font-bold tracking-tight sm:text-4xl md:text-5xl"
+              className="gradient-text text-3xl font-bold tracking-tight sm:text-4xl md:text-5xl"
               style={{ fontFamily: "var(--font-serif)" }}
             >
               {siteConfig.name}
@@ -82,21 +82,21 @@ export function HeroSection() {
             className="font-mono text-sm transition-colors hover:opacity-80"
             style={{ color: "var(--text-secondary)" }}
           >
-            &rarr; see the projects
+            <span style={{ color: "var(--accent)" }}>&rarr;</span> see the projects
           </Link>
           <Link
             href="/blog"
             className="font-mono text-sm transition-colors hover:opacity-80"
             style={{ color: "var(--text-secondary)" }}
           >
-            &rarr; read the blog
+            <span style={{ color: "var(--accent)" }}>&rarr;</span> read the blog
           </Link>
           <Link
             href="/about"
             className="font-mono text-sm transition-colors hover:opacity-80"
             style={{ color: "var(--text-secondary)" }}
           >
-            &rarr; about me
+            <span style={{ color: "var(--accent)" }}>&rarr;</span> about me
           </Link>
         </motion.div>
 

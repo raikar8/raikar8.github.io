@@ -12,30 +12,38 @@
 :root {
   color-scheme: dark;
 
-  /* "Sound" palette: near-black ink, oscilloscope-teal signal, amber peaks,
-     and a teal → violet → magenta gradient borrowed from spectrogram maps. */
-  --bg: #0B0D12;
-  --bg-surface: #12161E;
-  --bg-elevated: #1A2030;
-  --primary: #4FD1C5;
-  --primary-hover: #7EE3D9;
-  --accent: #F2A65A;
-  --sage: #8B7CF6;
-  --text: #E6EAF2;
-  --text-secondary: #A3ACBD;
-  --text-muted: #7A8499;
-  --border: #232A38;
-  --border-hover: #33405A;
-  --code-bg: #0F131A;
-  --tag-bg: rgba(79, 209, 197, 0.10);
-  --tag-text: #4FD1C5;
-  --gradient-from: #4FD1C5;
-  --gradient-via: #8B7CF6;
-  --gradient-to: #E05FA8;
-  --node-glow: rgba(79, 209, 197, 0.15);
-  --glass: rgba(11, 13, 18, 0.82);
-  --overlay: rgba(11, 13, 18, 0.35);
-  /* chart series, validated for CVD separation and lightness on --bg */
+  /* "Deep space": a starfield over nebula clouds. Cyan → violet → magenta
+     carries the signal; star gold is the warm accent. */
+  --bg: #070814;
+  --bg-surface: #0F1226;
+  --bg-elevated: #171B36;
+  --primary: #67E8F9;
+  --primary-hover: #A5F3FC;
+  --accent: #FBBF24;
+  --sage: #A78BFA;
+  --text: #EDEBFF;
+  --text-secondary: #B4B2D6;
+  --text-muted: #8A88B4;
+  --border: #1F2445;
+  --border-hover: #343A6A;
+  --code-bg: #0B0E1F;
+  --tag-bg: rgba(167, 139, 250, 0.14);
+  --tag-text: #C4B5FD;
+  --gradient-from: #22D3EE;
+  --gradient-via: #A78BFA;
+  --gradient-to: #F472B6;
+  --node-glow: rgba(103, 232, 249, 0.15);
+  --glass: rgba(7, 8, 20, 0.78);
+  --overlay: rgba(7, 8, 20, 0.22);
+  /* nebula clouds and stars behind everything */
+  --nebula-1: rgba(244, 114, 182, 0.30);
+  --nebula-2: rgba(139, 92, 246, 0.34);
+  --nebula-3: rgba(34, 211, 238, 0.22);
+  --nebula-4: rgba(79, 70, 229, 0.30);
+  --star: rgba(255, 255, 255, 0.85);
+  --star-warm: rgba(253, 230, 138, 0.8);
+  --star-cool: rgba(165, 243, 252, 0.8);
+  /* chart series, validated for CVD separation and lightness on --bg-surface */
   --series-1: #2DADA2;
   --series-2: #D4843A;
 }
@@ -43,33 +51,104 @@
 .light {
   color-scheme: light;
 
-  --bg: #F5F7FA;
-  --bg-surface: #ECEFF4;
-  --bg-elevated: #E1E6EE;
-  --primary: #0F8F86;
-  --primary-hover: #0B746D;
-  --accent: #C2661A;
-  --sage: #6D5BD0;
-  --text: #141820;
-  --text-secondary: #4A5366;
-  --text-muted: #667085;
-  --border: #D5DBE5;
-  --border-hover: #C2CAD8;
-  --code-bg: #ECEFF4;
-  --tag-bg: rgba(15, 143, 134, 0.10);
-  --tag-text: #0F8F86;
-  --gradient-from: #0F8F86;
-  --gradient-via: #6D5BD0;
-  --gradient-to: #C2367F;
-  --node-glow: rgba(15, 143, 134, 0.08);
-  --glass: rgba(245, 247, 250, 0.85);
-  --overlay: rgba(245, 247, 250, 0.25);
+  /* "Daylight nebula": the same palette in deep, legible tones. */
+  --bg: #F6F4FD;
+  --bg-surface: #EEEAF8;
+  --bg-elevated: #E3DDF3;
+  --primary: #0C6A85;
+  --primary-hover: #0A5468;
+  --accent: #A14B07;
+  --sage: #6D28D9;
+  --text: #14112B;
+  --text-secondary: #4A4670;
+  --text-muted: #5F5B86;
+  --border: #D6CFEA;
+  --border-hover: #C3B9E0;
+  --code-bg: #EEEAF8;
+  --tag-bg: rgba(109, 40, 217, 0.10);
+  --tag-text: #6D28D9;
+  --gradient-from: #0E7490;
+  --gradient-via: #6D28D9;
+  --gradient-to: #BE185D;
+  --node-glow: rgba(109, 40, 217, 0.08);
+  --glass: rgba(246, 244, 253, 0.85);
+  --overlay: rgba(246, 244, 253, 0.20);
+  --nebula-1: rgba(236, 72, 153, 0.14);
+  --nebula-2: rgba(139, 92, 246, 0.16);
+  --nebula-3: rgba(6, 182, 212, 0.12);
+  --nebula-4: rgba(99, 102, 241, 0.13);
+  --star: transparent;
+  --star-warm: transparent;
+  --star-cool: transparent;
   --series-1: #00958A;
   --series-2: #C2661A;
 }
 
 html {
   scroll-behavior: smooth;
+}
+
+/* Deep space: nebula clouds drifting slowly, and a starfield that twinkles.
+   Fixed behind the waveform canvas; static under reduced motion. */
+.space-sky {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.space-sky .nebula {
+  position: absolute;
+  inset: -20%;
+  filter: blur(60px);
+  background:
+    radial-gradient(28% 32% at 18% 22%, var(--nebula-1), transparent 70%),
+    radial-gradient(32% 36% at 78% 16%, var(--nebula-2), transparent 70%),
+    radial-gradient(26% 30% at 62% 58%, var(--nebula-3), transparent 70%),
+    radial-gradient(34% 38% at 26% 78%, var(--nebula-4), transparent 70%),
+    radial-gradient(22% 26% at 88% 82%, var(--nebula-1), transparent 70%);
+  animation: nebula-drift 60s ease-in-out infinite alternate;
+}
+.space-sky .stars,
+.space-sky .stars::after {
+  position: absolute;
+  inset: 0;
+  background-repeat: repeat;
+}
+.space-sky .stars {
+  background-image:
+    radial-gradient(1.6px 1.6px at 23px 41px, var(--star) 45%, transparent 100%),
+    radial-gradient(1.6px 1.6px at 131px 97px, var(--star) 45%, transparent 100%),
+    radial-gradient(1.9px 1.9px at 187px 13px, var(--star-cool) 45%, transparent 100%),
+    radial-gradient(1.6px 1.6px at 61px 163px, var(--star) 45%, transparent 100%),
+    radial-gradient(2.2px 2.2px at 199px 181px, var(--star-warm) 45%, transparent 100%),
+    radial-gradient(1.6px 1.6px at 97px 211px, var(--star) 45%, transparent 100%);
+  background-size: 223px 229px;
+  opacity: 0.9;
+}
+.space-sky .stars::after {
+  content: "";
+  background-image:
+    radial-gradient(2.6px 2.6px at 47px 73px, var(--star) 45%, transparent 100%),
+    radial-gradient(2.1px 2.1px at 251px 139px, var(--star-cool) 45%, transparent 100%),
+    radial-gradient(2.9px 2.9px at 163px 281px, var(--star-warm) 45%, transparent 100%),
+    radial-gradient(1.9px 1.9px at 311px 37px, var(--star) 45%, transparent 100%);
+  background-size: 349px 337px;
+  animation: twinkle 5.5s ease-in-out infinite alternate;
+}
+@keyframes nebula-drift {
+  0% { transform: translate3d(-2%, -1%, 0) rotate(0deg) scale(1); }
+  50% { transform: translate3d(2%, 1%, 0) rotate(3deg) scale(1.05); }
+  100% { transform: translate3d(-1%, 2%, 0) rotate(-2deg) scale(1.02); }
+}
+@keyframes twinkle {
+  0% { opacity: 0.25; }
+  60% { opacity: 1; }
+  100% { opacity: 0.45; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .space-sky .nebula,
+  .space-sky .stars::after { animation: none; }
 }
 
 /* Glass overlay between the background signal canvas and the content */
@@ -91,8 +170,8 @@ body {
 }
 
 ::selection {
-  background-color: var(--primary);
-  color: white;
+  background-color: color-mix(in srgb, var(--sage) 45%, transparent);
+  color: var(--text);
 }
 
 /* Gradient text */
@@ -161,7 +240,7 @@ code:not(pre code) {
   text-decoration-color: color-mix(in srgb, var(--primary) 35%, transparent);
 }
 .prose :where(a):not(:where([class~="not-prose"],[class~="not-prose"] *)):hover {
-  text-decoration-color: var(--primary);
+  text-decoration-color: var(--accent);
 }
 .prose :where(img):not(:where([class~="not-prose"],[class~="not-prose"] *)) {
   border-radius: 4px;
@@ -182,6 +261,15 @@ code:not(pre code) {
   letter-spacing: -0.02em;
   margin-top: 2.5em;
   margin-bottom: 0.8em;
+}
+.prose-paper :where(h2)::after {
+  content: "";
+  display: block;
+  width: 3.5rem;
+  height: 3px;
+  margin-top: 0.45em;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--gradient-from), var(--gradient-via), var(--gradient-to));
 }
 .prose-paper :where(h3) {
   font-family: var(--font-serif);
