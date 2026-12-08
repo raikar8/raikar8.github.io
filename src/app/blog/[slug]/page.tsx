@@ -41,7 +41,7 @@ export default async function BlogPostPage({ params }: PageProps) {
 
   if (!post) notFound();
 
-  const SERIES_TAG = "The Gradient Descent through Transformers";
+  const SERIES_TAG = "Voice Systems, Measured";
   const isSeries = post.frontmatter.tags.includes(SERIES_TAG);
   const allPosts = getAllPosts();
   const seriesPosts = isSeries
@@ -69,7 +69,7 @@ export default async function BlogPostPage({ params }: PageProps) {
             className="text-sm font-medium"
             style={{ fontFamily: "var(--font-serif)", color: "var(--text-secondary)" }}
           >
-            The Gradient Descent through Transformers
+            {SERIES_TAG}
           </p>
         </Link>
       )}
@@ -90,6 +90,16 @@ export default async function BlogPostPage({ params }: PageProps) {
           options={mdxOptions}
         />
       </div>
+
+      <Link href="/contact" className="signal-cta">
+        <div>
+          <p className="signal-cta-kicker">open channel</p>
+          <p className="signal-cta-text" style={{ fontFamily: "var(--font-serif)" }}>
+            Building something like this, or spotted something I got wrong?
+          </p>
+        </div>
+        <span className="signal-cta-go">Send a signal →</span>
+      </Link>
     </article>
   );
 }

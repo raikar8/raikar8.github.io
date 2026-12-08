@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono, Source_Serif_4 } from "next/font/google";
+import Script from "next/script";
 import { ThemeProvider } from "next-themes";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { SignalCanvas } from "@/components/background/SignalCanvas";
-import { siteConfig } from "@/lib/constants";
+import { analyticsConfig, siteConfig } from "@/lib/constants";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 
@@ -78,6 +79,15 @@ export default function RootLayout({
             <Footer />
           </div>
         </ThemeProvider>
+        {analyticsConfig.goatcounterCode && (
+          // GoatCounter: cookieless, aggregate-only page counts (path, referrer,
+          // country, browser). Switched on by setting analyticsConfig.goatcounterCode.
+          <Script
+            data-goatcounter={`https://${analyticsConfig.goatcounterCode}.goatcounter.com/count`}
+            src="https://gc.zgo.at/count.js"
+            strategy="afterInteractive"
+          />
+        )}
       </body>
     </html>
   );
